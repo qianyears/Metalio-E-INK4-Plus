@@ -14,9 +14,27 @@ inline bool KeyKeyButtonsIsButtonReport(uint8_t id, uint8_t type) {
     return type == kKeyKeyButtonsInputReport && id == kKeyKeyButtonsReportId;
 }
 
-/** @brief 解码 8 字节键盘报告；0 松开，1 上一页，2 下一页 */
+/** @brief 解码 KeyKey 按键报告；0 松开，1 上一页，2 下一页
+ *  8 字节键盘报告（Mini BLE1 / Pro BLE3）：data[2] = 4B/4E
+ *  1 字节方向指令（Mini BLE3 实测）：01 上一页、02 下一页
+ */
 inline uint8_t KeyKeyButtonsDecode(uint8_t report_id, const uint8_t* data, size_t size) {
-    if (!data || report_id != kKeyKeyButtonsReportId || size != 8) {
+    if (!data) {
+        return kKeyKeyButtonsInvalid;
+    }
+    if (size == 1) {
+        switch (data[0]) {
+            case 0x00:
+                return 0;
+            case 0x01:
+                return 1;
+            case 0x02:
+                return 2;
+            default:
+                return kKeyKeyButtonsInvalid;
+        }
+    }
+    if (report_id != kKeyKeyButtonsReportId || size != 8) {
         return kKeyKeyButtonsInvalid;
     }
     switch (data[2]) {

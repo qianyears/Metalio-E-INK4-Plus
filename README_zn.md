@@ -76,7 +76,7 @@ ELF 应用可独立安装到 SD 卡，支持宿主管理的 HTTP/HTTPS、WebSock
 - **字体**：系统字体支持直接选择、预览和应用 SD 卡 `fonts_ttf/` 中的 `.ttf` / `.otf` 字体；内置字体使用 Flash `font_data`，缺字时从 SD 扩展字库读取；[扩展字库制作与安装](docs/ui-font-extension_zn.md)。指定 MiSans `.ef` 阅读字体也支持同字号缺字回退；阅读字体 `.ef` 可放 SD 或经「传输」下载
 - **正文排版**：支持连续调节段距、字距、行距，首行缩进可选 0–3 字；阅读边距选择上、下、左、右后独立调整；加减支持长按，设置自动保存。背景和下划线只改变绘制，不改变分页。详见[阅读布局与卡片](docs/ui-scheduling_zn.md)。
 - **文字方向**：阅读设置以九宫格卡片进入具体选项。横排与竖排独立于屏幕旋转；竖排可选择从左往右（默认）或从右往左，下划线位于列右侧。
-- **BLE 翻页器**：支持 `Free 2`、`Free3-R`、`Smart 1-E`、`HBTR002-X` 和 `HBTR003-X`。逻辑与协议见[翻页器说明](docs/ui-scheduling_zn.md)，实现位于[蓝牙模块目录](main/boards/common/bluetooth/)。 关闭开关或自动连接超时后，BLE 在后台完整反初始化；开关关闭时退出手动扫描页也释放协议栈。再次开启或扫描时重新初始化，已保存设备与按键绑定保留。
+- **BLE 翻页器**：支持 `Free 2`、`Free3-R`、`Smart 1-E`、`HBTR002-X`、`HBTR003-X` 及 KeyKey 系列（Mini BLE1 / Pro BLE3 / Mini BLE3）。逻辑与协议见[翻页器说明](docs/ui-scheduling_zn.md)，实现位于[蓝牙模块目录](main/boards/common/bluetooth/)。 关闭开关或自动连接超时后，BLE 在后台完整反初始化；开关关闭时退出手动扫描页也释放协议栈。再次开启或扫描时重新初始化，已保存设备与按键绑定保留。
 - **工具链**：`tools/ebook/` 可将 PDF/EPUB/MOBI/TXT 等转为设备可读 `.ebook`（含 Web 预览）
 
 ### 2.3 多模态与本地能力

@@ -33,6 +33,7 @@ enum class BlePageTurnerModel : uint8_t {
     kFree2R,         // Free2-R
     kKeyKeyMiniBLE1, // KeyKey Mini BLE1
     kKeyKeyProBLE3,  // KeyKey Pro BLE3
+    kKeyKeyMiniBLE3, // KeyKey Mini BLE3（与 Mini/Pro 共用键盘 HID 报告）
     kCount,          // 机型数量，不用于持久化
 };
 
@@ -55,9 +56,17 @@ constexpr const char* BlePageTurnerModelName(BlePageTurnerModel model) {
             return "KeyKey Mini BLE1";
         case BlePageTurnerModel::kKeyKeyProBLE3:
             return "KeyKey Pro BLE3";
+        case BlePageTurnerModel::kKeyKeyMiniBLE3:
+            return "KeyKey Mini BLE3";
         default:
             return "";
     }
+}
+
+/** @brief 是否为 KeyKey 系列（共用键盘 HID 报告：report id 1、PageUp 0x4B / PageDown 0x4E） */
+constexpr bool BlePageTurnerIsKeyKeyModel(BlePageTurnerModel model) {
+    return model == BlePageTurnerModel::kKeyKeyMiniBLE1 || model == BlePageTurnerModel::kKeyKeyProBLE3 ||
+           model == BlePageTurnerModel::kKeyKeyMiniBLE3;
 }
 
 /** @brief 判断机型是否已有可学习的翻页按键协议 */
@@ -65,7 +74,7 @@ constexpr bool BlePageTurnerSupportsButtonLearning(BlePageTurnerModel model) {
     return model == BlePageTurnerModel::kFree2 || model == BlePageTurnerModel::kFree2R ||
            model == BlePageTurnerModel::kFree3R || model == BlePageTurnerModel::kSmart1E ||
            model == BlePageTurnerModel::kHbtr002X || model == BlePageTurnerModel::kHbtr003X ||
-           model == BlePageTurnerModel::kKeyKeyMiniBLE1 || model == BlePageTurnerModel::kKeyKeyProBLE3;
+           BlePageTurnerIsKeyKeyModel(model);
 }
 
 struct BlePageTurnerDevice {
