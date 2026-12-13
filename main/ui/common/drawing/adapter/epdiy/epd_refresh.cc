@@ -86,6 +86,7 @@ static std::atomic<int> reader_effect{static_cast<int>(EpdEffect::None)};
 static constexpr unsigned kScreenChange = 1;
 static constexpr unsigned kFullGc = 2;
 static constexpr unsigned kBlackEqualize = 4;
+static constexpr unsigned kCleanReveal = 8; // 忽略页面效果设置，强制先整屏 GC16 清屏
 static std::atomic<unsigned> next_screen_change{0};
 static unsigned pending_screen_change = 0;
 static int64_t pending_at = 0;
@@ -539,6 +540,7 @@ static void Worker(void*) {
         bool full = false, stream = false, light = false, frame = false, test = false, screen_change = false;
         bool details = false;
         bool scrolling = false, scroll_settle = false, reader_aa = false, full_gc = false, equalize_black = false;
+        bool force_clean = false;
         int turn = 0, orient = 0;
         uint32_t sequence = consumed;
         int frame_error = 0;
@@ -572,6 +574,7 @@ static void Worker(void*) {
             screen_change = (pending_screen_change & kScreenChange) != 0;
             full_gc = (pending_screen_change & kFullGc) != 0;
             equalize_black = (pending_screen_change & kBlackEqualize) != 0;
+            force_clean = (pending_screen_change & kCleanReveal) != 0;
             pending_screen_change = 0;
             pending_full = pending_light = false;
             pending_turn = 0;
@@ -676,18 +679,32 @@ static void Worker(void*) {
                 Pattern(hl->front_fb, pattern, pattern_phase);
             }
             const uint32_t draws_before = updates.load();
-            const bool clean_reveal = (full_gc || startup_frame) &&
-                                      screen_effect.load() == static_cast<int>(EpdEffect::Wipe);
-            const auto preparation = clean_reveal ? FullRefreshBeforeFrame(hl) : EPD_DRAW_SUCCESS;
+            bool clean_reveal = (full_gc || startup_frame) &&
+                                (force_clean || screen_effect.load() == static_cast<int>(EpdEffect::Wipe));
+            auto preparation = clean_reveal ? FullRefreshBeforeFrame(hl) : EPD_DRAW_SUCCESS;
+            // 待机/关机整屏换图不能因为清屏缓冲缺失而失败，退化为整屏 GC16。
+            bool force_promote = false;
+            if (preparation != EPD_DRAW_SUCCESS && force_clean) {
+                ESP_LOGW(TAG, "clean reveal unavailable (0x%x); fall back to full GC16",
+                         static_cast<unsigned>(preparation));
+                clean_reveal = false;
+                preparation = EPD_DRAW_SUCCESS;
+                force_promote = true;
+            } else if (force_clean && clean_reveal) {
+                // 清屏已完成后直接用整屏 GC16 上目标帧；推白/擦除动画对整屏照片不可靠（会白屏）。
+                clean_reveal = false;
+                force_promote = true;
+            }
             const auto analysis = EpdAnalyzeChanges(hl->back_fb, hl->front_fb, fb_bytes);
             const int changed = analysis.changed;
             const bool binary_pages = analysis.binary;
             const int partials_before = partials.load();
             // 推白模式先清理再显现；直接模式将开关机及待机目标一次上屏。
             // 小范围状态更新同样累计局刷次数，避免长期刷新却无法触发清屏。
-            bool promote = !clean_reveal && (profile_full || full || state_unknown ||
-                                             (pattern < 0 && !stream && !scrolling && !scroll_settle && changed > 0 &&
-                                              partials.load() >= full_refresh_count.load()));
+            bool promote = force_promote ||
+                           (!clean_reveal && (profile_full || full || state_unknown ||
+                                              (pattern < 0 && !stream && !scrolling && !scroll_settle &&
+                                               changed > 0 && partials.load() >= full_refresh_count.load())));
             const auto page_effect = static_cast<EpdEffect>(
                 screen_change ? screen_effect.load() : (pattern < 0 ? reader_effect.load() : effect.load()));
             const bool gray_page_turn = turn && page_effect != EpdEffect::None && !binary_pages;
@@ -1011,8 +1028,8 @@ void EpdCancelPageTurn() {
     }
 }
 
-void EpdRequestScreenChange(bool full_gc) {
-    next_screen_change.fetch_or(kScreenChange | (full_gc ? kFullGc : 0));
+void EpdRequestScreenChange(bool full_gc, bool force_clean) {
+    next_screen_change.fetch_or(kScreenChange | (full_gc ? kFullGc : 0) | (force_clean ? kCleanReveal : 0));
 }
 
 void EpdRequestBlackEqualization() {

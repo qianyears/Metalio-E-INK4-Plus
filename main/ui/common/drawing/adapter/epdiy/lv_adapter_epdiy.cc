@@ -1182,7 +1182,8 @@ bool LvAdapterEpdiy::ParkEpdForStandby() {
         s_standby_frame_prepared = true;
         StandbyWallpaper_ReleasePixels();
     }
-    EpdRequestScreenChange(true);
+    // 待机壁纸整屏换图：忽略「页面效果＝直接」，先 GC16 清屏再上壁纸，避免透出旧文字。
+    EpdRequestScreenChange(true, Wallpaper_HasStandbySelection());
     const uint32_t sequence = EpdSubmit(false);
     if (!EpdWait(sequence)) {
         ESP_LOGE(TAG, "standby frame failed; stay awake");
@@ -1294,7 +1295,8 @@ bool LvAdapterEpdiy::ShowPoweredOffScreen() {
     FreezeFlush(true);
     s_defer_standby_commit.store(false, std::memory_order_relaxed);
     s_force_full.store(false);
-    EpdRequestScreenChange(true);
+    // 关机壁纸整屏换图：同上，强制先清屏再显示，避免残留界面文字。
+    EpdRequestScreenChange(true, have_img);
     if (!EpdWait(EpdSubmit(false))) {
         ESP_LOGE(TAG, "shutdown frame failed; keep power on");
         return false;

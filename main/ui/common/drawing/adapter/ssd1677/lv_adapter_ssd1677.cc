@@ -921,7 +921,7 @@ void EpdRequestPageTurn(int direction, const EpdPageTurnArea& area) {
     }
 }
 
-void EpdRequestScreenChange(bool /*full_gc*/) {
+void EpdRequestScreenChange(bool /*full_gc*/, bool /*force_clean*/) {
     // SSD1677 直接提交新页面；导航不额外触发全刷或推白过渡。
 }
 

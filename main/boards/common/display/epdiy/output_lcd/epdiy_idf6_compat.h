@@ -5,7 +5,20 @@
 #pragma once
 
 #include <stdint.h>
+#include <esp_idf_version.h>
 #include <soc/soc_caps.h>
+
+/**
+ * @brief LCD LL 时钟接口首参适配
+ * @note IDF 6.1.1 起 lcd_ll_select_clk_src / lcd_ll_set_group_clock_coeff 的首参从
+ *       lcd_soc_handle_t（设备指针）改为 group id；两者都只有 0 号 LCD 组，
+ *       与 lcd_hal_init(&hal, 0) 及 lcd_ll_enable_bus_clock(0, ...) 保持一致。
+ */
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 1)
+#define EPD_LCD_LL_CLK_GROUP(hal) 0
+#else
+#define EPD_LCD_LL_CLK_GROUP(hal) ((hal).dev)
+#endif
 
 #if !__has_include(<driver/rmt_types_legacy.h>)
 /** RMT 符号项（legacy 布局，与硬件内存字一致） */

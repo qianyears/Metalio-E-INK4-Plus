@@ -161,8 +161,9 @@ void EpdCancelPageTurn();
 /**
  * @brief 请求画面切换，下一次提交按当前后端能力刷新。
  * @param full_gc 请求后端支持的完整清理刷新；不支持推白的后端不增加推白。
+ * @param force_clean 忽略页面效果设置，先整屏 GC16 清屏再显现目标画面；仅限待机/关机等整屏换图。
  */
-void EpdRequestScreenChange(bool full_gc = false);
+void EpdRequestScreenChange(bool full_gc = false, bool force_clean = false);
 
 /** @brief 请求下一次提交时统一整页纯黑像素的推黑驱动，不执行整页擦白。 */
 void EpdRequestBlackEqualization();
