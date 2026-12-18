@@ -24,6 +24,7 @@ enum class BlePageTurnerState : uint8_t {
     kError,       // 操作失败，可重新扫描
 };
 
+// 配对记录保存型号编号，新型号只在 kCount 前追加。
 enum class BlePageTurnerModel : uint8_t {
     kFree2,          // Free 2
     kFree3R,         // Free3-R
@@ -34,6 +35,7 @@ enum class BlePageTurnerModel : uint8_t {
     kKeyKeyMiniBLE1, // KeyKey Mini BLE1
     kKeyKeyProBLE3,  // KeyKey Pro BLE3
     kKeyKeyMiniBLE3, // KeyKey Mini BLE3（与 Mini/Pro 共用键盘 HID 报告）
+    kHbtr002XT,      // HBTR002-XT
     kCount,          // 机型数量，不用于持久化
 };
 
@@ -52,6 +54,8 @@ constexpr const char* BlePageTurnerModelName(BlePageTurnerModel model) {
             return "HBTR002-X";
         case BlePageTurnerModel::kHbtr003X:
             return "HBTR003-X";
+        case BlePageTurnerModel::kHbtr002XT:
+            return "HBTR002-XT";
         case BlePageTurnerModel::kKeyKeyMiniBLE1:
             return "KeyKey Mini BLE1";
         case BlePageTurnerModel::kKeyKeyProBLE3:
@@ -61,6 +65,12 @@ constexpr const char* BlePageTurnerModelName(BlePageTurnerModel model) {
         default:
             return "";
     }
+}
+
+/** @brief 判断机型是否使用 HBTR 手势按键协议。 */
+constexpr bool BlePageTurnerUsesHbtrGesture(BlePageTurnerModel model) {
+    return model == BlePageTurnerModel::kHbtr002X || model == BlePageTurnerModel::kHbtr003X ||
+           model == BlePageTurnerModel::kHbtr002XT;
 }
 
 /** @brief 是否为 KeyKey 系列（共用键盘 HID 报告：report id 1、PageUp 0x4B / PageDown 0x4E） */
@@ -73,8 +83,7 @@ constexpr bool BlePageTurnerIsKeyKeyModel(BlePageTurnerModel model) {
 constexpr bool BlePageTurnerSupportsButtonLearning(BlePageTurnerModel model) {
     return model == BlePageTurnerModel::kFree2 || model == BlePageTurnerModel::kFree2R ||
            model == BlePageTurnerModel::kFree3R || model == BlePageTurnerModel::kSmart1E ||
-           model == BlePageTurnerModel::kHbtr002X || model == BlePageTurnerModel::kHbtr003X ||
-           BlePageTurnerIsKeyKeyModel(model);
+           BlePageTurnerUsesHbtrGesture(model) || BlePageTurnerIsKeyKeyModel(model);
 }
 
 struct BlePageTurnerDevice {

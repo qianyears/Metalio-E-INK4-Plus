@@ -24,10 +24,6 @@
 
 static constexpr const char* TAG = "BlePageTurner";
 
-static constexpr bool IsHbtrGestureModel(BlePageTurnerModel model) {
-    return model == BlePageTurnerModel::kHbtr002X || model == BlePageTurnerModel::kHbtr003X;
-}
-
 static constexpr bool IsKeyKeyModel(BlePageTurnerModel model) {
     return BlePageTurnerIsKeyKeyModel(model);
 }
@@ -107,7 +103,6 @@ static std::atomic<bool> s_suspended{false};
 static int64_t s_connecting_since = 0;   // 连接阶段开始时刻，用于卡死自恢复
 static char s_forget_address[18] = {};   // 待执行的“忘记设备”地址（先在断开后重提）
 static bool s_forget_pending = false;
-
 static bool s_release_pending = false;  // 由 s_mutex 保护，完整释放前禁止重新启动
 static bool s_release_queued = false;   // 由 s_mutex 保护，复用现有后台回收任务
 static bool s_scan_pending = false;     // 释放期间重新进入设备管理，完成后再扫描
@@ -240,7 +235,7 @@ static void InputLocked(uint8_t key) {
         return;
     }
     if ((s_model == BlePageTurnerModel::kFree3R || s_model == BlePageTurnerModel::kSmart1E ||
-         IsHbtrGestureModel(s_model)) &&
+         BlePageTurnerUsesHbtrGesture(s_model)) &&
         key == kFree3RButtonsStandbyKey) {
         ESP_LOGD(TAG, "button=C action=standby phase=click");
         if (auto handler = s_handler.load()) {
@@ -559,7 +554,8 @@ static int Referenced(uint16_t connection, const ble_gatt_error* error, ble_gatt
                      Free3RButtonsIsButtonReport(reference[0], reference[1])) ||
                     (s_model == BlePageTurnerModel::kSmart1E &&
                      Smart1EButtonsIsButtonReport(reference[0], reference[1])) ||
-                    (IsHbtrGestureModel(s_model) && HbtrGestureButtonsIsButtonReport(reference[0], reference[1])) ||
+                    (BlePageTurnerUsesHbtrGesture(s_model) &&
+                     HbtrGestureButtonsIsButtonReport(reference[0], reference[1])) ||
                     (IsKeyKeyModel(s_model) && KeyKeyButtonsIsButtonReport(reference[0], reference[1]));
                 ++s_input_reports;
                 EnableNotifications();
@@ -1125,7 +1121,7 @@ static int GapEvent(ble_gap_event* event, void*) {
                 break;
             }
             std::lock_guard<std::mutex> lock(s_mutex);
-            if (IsHbtrGestureModel(s_model)) {
+            if (BlePageTurnerUsesHbtrGesture(s_model)) {
                 const auto key = s_hbtr_gesture_buttons.Decode(s_reports[index].id, bytes, length);
                 if (key != kHbtrGestureButtonsInvalid) {
                     InputLocked(key);

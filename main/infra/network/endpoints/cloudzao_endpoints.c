@@ -2,7 +2,7 @@
 #include "cloudzao_endpoints.h"
 
 // Production endpoints.
-// 本文件的地址从官方 Metalio E-Ink4-Plus v2.0.91 固件镜像中提取（明文 .rodata 字符串）。
+// 本文件的地址从官方 Metalio E-Ink4-Plus v2.0.93 固件镜像中提取（明文 .rodata 字符串）。
 // host 与 path 由 ApiUrl() 直接拼接，因此 host 不带结尾斜杠、path 必须以 '/' 开头。
 const char cloudzao_app_store_url[] = "https://claw.cloudzao.cn/xiaozhi/api/v1/device/app-store";
 const char cloudzao_app_store_bug_reports_url[] =
@@ -23,15 +23,21 @@ const char yunxin_websocket_url[] = "wss://mps.yunxinvcloud.com/";
 const char yunxin_token[] = "";
 const char cloudzao_dictionaries_url[] = "https://admin.metalio.world/xiaozhi/api/ink-screen/device/dictionaries/";
 const char cloudzao_book_tools_url[] = "";
+const char cloudzao_font_pack_download_url[] =
+    "https://cloudzaoai.oss-rg-china-mainland.aliyuncs.com/fonts/extended-fonts.fontpack";
 const char cloudzao_path_asr_transcribe[] = "";
 const char cloudzao_path_checklist_items_all[] = "/xiaozhi/api/checklist/items/all";
 const char cloudzao_path_checklist_item_prefix[] = "/xiaozhi/api/checklist/items/";
 const char cloudzao_path_checklist_item_complete_suffix[] = "/complete";
 const char cloudzao_path_weather_latest[] = "/xiaozhi/api/weather/latest";
 const char cloudzao_path_device_settings_tts[] = "/xiaozhi/api/device/settings/tts";
+const char cloudzao_audiobook_preview_url[] = "https://api.cloudzao.cn/xiaozhi/device/audiobook/preview";
+const char cloudzao_audiobook_voices_url[] = "https://api.cloudzao.cn/xiaozhi/device/audiobook/voices";
+const char cloudzao_audiobook_ws_url[] = "wss://claw.cloudzao.cn/xiaozhi/device/audiobook/ws";
 const char cloudzao_path_push_resources_next[] = "/xiaozhi/api/ink-screen/device/push-resources/next";
 const char cloudzao_path_push_resources[] = "/xiaozhi/api/ink-screen/device/push-resources";
 const char cloudzao_reading_sync_url[] = "https://claw.cloudzao.cn/xiaozhi/api/ink-screen/device/reading/sync";
+const char cloudzao_plan_balance_url[] = "https://claw.cloudzao.cn/xiaozhi/api/ink-screen/device/plan/balance";
 const char cloudzao_vision_upload_host[] = "https://claw.cloudzao.cn";
 const char cloudzao_path_vision_upload[] = "/xiaozhi/mcp/vision/upload";
 
