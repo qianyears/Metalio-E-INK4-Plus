@@ -2,9 +2,8 @@
 #include "cloudzao_endpoints.h"
 
 // Production endpoints.
-// 本文件的地址从官方 Metalio E-Ink4-Plus v2.0.93 / v2.0.94 固件镜像中提取（明文 .rodata 字符串）。
+// 本文件的地址从官方 Metalio E-Ink4-Plus v2.0.93 / v2.0.94 / v2.0.96 固件镜像中提取（明文 .rodata 字符串）。
 // host 与 path 由 ApiUrl() 直接拼接，因此 host 不带结尾斜杠、path 必须以 '/' 开头。
-// v2.0.96 新增项（见下方 TODO）：尚未取得官方 2.0.96 镜像，暂留空（功能自动跳过/报失败，不影响其他接口）。
 #define CLOUDZAO_APP_STORE_URL "https://claw.cloudzao.cn/xiaozhi/api/v1/device/app-store"
 #define CLOUDZAO_READING_SYNC_URL "https://claw.cloudzao.cn/xiaozhi/api/ink-screen/device/reading/sync"
 #define CLOUDZAO_PROFILE_URL "https://claw.cloudzao.cn/xiaozhi/api/ink-screen/device/user-profile"
@@ -16,16 +15,16 @@
 #define YUNXIN_OTA_URL "http://nrtc.netease.im/v1/ota?appkey=8924178bbb6267ef3802729cc9daaece"
 #define YUNXIN_APP_KEY "8924178bbb6267ef3802729cc9daaece"
 
-// TODO(官方 2.0.96 镜像)：安装结果上报路径（相对商店基址），取得官方 bin 后用 tmp/extract_urls.py 核对。
-const char cloudzao_path_app_store_install_report[] = "";
+// v2.0.96 新增：应用安装结果上报路径（相对商店基址），取自官方 2.0.96 镜像。
+const char cloudzao_path_app_store_install_report[] = "apps/install-result";
 const char cloudzao_app_store_bug_reports_url[] =
     "https://admin.metalio.world/xiaozhi/api/v1/device/app-store/apps/%s/bug-reports";
 const char cloudzao_host[] = "https://claw.cloudzao.cn";
 const char yunxin_binding_url[] = "";
 #if CONFIG_PRODUCT_GLOBAL
 const char cloudzao_ota_url[] = "http://api.cloudzao.cn/xiaozhi/ota/";
-// TODO(官方 2.0.96 镜像)：蓝牙芯片固件查询地址。
-const char cloudzao_bt_ota_url[] = "";
+// v2.0.96 新增：蓝牙芯片固件查询地址，取自官方 2.0.96 镜像。
+const char cloudzao_bt_ota_url[] = "https://claw.cloudzao.cn/xiaozhi/api/ink-screen/bluetooth-firmwares/";
 const char cloudzao_app_store_url[] = CLOUDZAO_APP_STORE_URL;
 const char cloudzao_reading_sync_url[] = CLOUDZAO_READING_SYNC_URL;
 // 以下 5 项为 v2.0.94 新增（设备资料/头像、App 下载二维码、公共资源域名），取自官方 2.0.94 镜像。
@@ -39,8 +38,8 @@ const char cloudzao_push_resources_host[] = CLOUDZAO_PUSH_RESOURCES_HOST;
 const char cloudzao_resource_host[] = CLOUDZAO_RESOURCE_HOST;
 #else
 const char cloudzao_ota_url[] = "http://api.cloudzao.cn/xiaozhi/ota/";
-// TODO(官方 2.0.96 镜像)：蓝牙芯片固件查询地址。
-const char cloudzao_bt_ota_url[] = "";
+// v2.0.96 新增：蓝牙芯片固件查询地址，取自官方 2.0.96 镜像。
+const char cloudzao_bt_ota_url[] = "https://claw.cloudzao.cn/xiaozhi/api/ink-screen/bluetooth-firmwares/";
 const char cloudzao_app_store_url[] = CLOUDZAO_APP_STORE_URL;
 const char cloudzao_reading_sync_url[] = CLOUDZAO_READING_SYNC_URL;
 // 以下 5 项为 v2.0.94 新增（设备资料/头像、App 下载二维码、公共资源域名），取自官方 2.0.94 镜像。
