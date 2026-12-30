@@ -9,7 +9,6 @@ public:
         Boot,
         About,
         Sd,    // SD 卡本地固件：两键确认，文案仅当前版本
-        BtSd,  // SD 卡蓝牙芯片固件：两键确认，文案仅蓝牙芯片当前版本
     };
 
     enum class Choice {
@@ -21,8 +20,8 @@ public:
 
     using ChoiceCallback = std::function<void(Choice)>;
 
-    /** @brief 在顶部提示未找到蓝牙升级包，允许从后台任务调用。 */
-    static void ShowMissingPackageNotice();
+    /** @brief 在顶部显示提示，允许从后台任务调用；text 须为静态文案。 */
+    static void ShowNotice(const char* text);
 
     /** @brief 阻塞等待用户选择，适用于开机升级确认流程。 */
     static Choice ShowBlocking(const char* current_version, const char* new_version, Mode mode);
@@ -46,6 +45,9 @@ public:
 
     /** @brief 更新升级进度，线程安全且允许高频调用。 */
     static void SetProgress(int percent);
+
+    /** @brief 在 LVGL 线程同步当前页面的升级进度，负值仅关闭页面发起的弹窗。 */
+    static void SetPageProgress(int percent, const char* title = nullptr, const char* version = nullptr);
 
     /** @brief 更新底部提示文案。 */
     static void SetHint(const char* hint);

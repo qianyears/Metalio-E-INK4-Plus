@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cctype>
 #include <climits>
 #include <cstdio>
@@ -7,6 +8,7 @@
 #include <cJSON.h>
 #include <esp_log.h>
 #include <strings.h>
+#include "business/app_store/app_store.h"
 #include "business/cloud/push_resources_parse.h"
 #include "assets/lang_config.h"
 #include "assets/lang_screen.h"
@@ -27,7 +29,7 @@ static const char* ResourceFormatForLog(const std::string& value) {
     const size_t dot = path.find_last_of('.');
     const std::string ext = dot == std::string::npos ? std::string() : path.substr(dot + 1);
     const char* known[] = {"A2I1", "A2L8", "PNG", "JPEG", "JPG", "EBOOK_V1", "EBOOK",
-                           "EPUB", "TXT",  "PDF", "TTF",  "OTF", "WOFF",     "WOFF2"};
+                           "EPUB", "FB2", "TXT",  "PDF", "TTF",  "OTF", "WOFF",     "WOFF2"};
     for (const char* label : known) {
         if (strcasecmp(value.c_str(), label) == 0 || strcasecmp(ext.c_str(), label) == 0) {
             return label;
@@ -39,6 +41,7 @@ static const char* ResourceFormatForLog(const std::string& value) {
 static void LogResourceSummary(const CloudPushResource& res, size_t index) {
     const char* type = res.type == PushResourceType::kBook    ? "BOOK"
                        : res.type == PushResourceType::kBadge ? "BADGE"
+                       : res.type == PushResourceType::kApp   ? "APP"
                                                               : "FONT";
     const char* format = ResourceFormatForLog(res.format);
     if (std::strcmp(format, "unknown") == 0) {
@@ -56,6 +59,8 @@ const char* CloudPushResource::TypeLabel() const {
             return LangString_CLOUD_TYPE_WALLPAPER;
         case PushResourceType::kFont:
             return LangString_CLOUD_TYPE_FONT;
+        case PushResourceType::kApp:
+            return LangString_CLOUD_TYPE_APP;
         default:
             return LangString_COMMON_UNKNOWN;
     }
@@ -259,8 +264,14 @@ private:
             }
             CloudPushResource resource;
             if (ParsePushResourceObject(item.get(), resource)) {
-                LogResourceSummary(resource, out_.size());
-                out_.push_back(std::move(resource));
+                const bool duplicate = resource.type == PushResourceType::kApp &&
+                                       std::any_of(out_.begin(), out_.end(), [&](const CloudPushResource& old) {
+                                           return old.task_id == resource.task_id;
+                                       });
+                if (!duplicate) {
+                    LogResourceSummary(resource, out_.size());
+                    out_.push_back(std::move(resource));
+                }
             } else {
                 ESP_LOGW(kPushResourcesTag, "skip invalid push resource item");
             }
@@ -321,6 +332,7 @@ bool FetchPushResources(std::vector<CloudPushResource>& out, std::string& err_ou
     }
     http_raw->SetTimeout(kPushResourcesHttpTimeoutMs);
     ApiApplyCommonHeaders(http_raw);
+    http_raw->SetHeader("App-Transfer", "1"); // 声明支持应用任务，否则服务端不返回 APP
     http_raw->SetContent(std::string());
     ESP_LOGI(kPushResourcesTag, "push resources: Open begin timeout=%dms", kPushResourcesHttpTimeoutMs);
     if (!http_raw->Open("POST", url)) {
@@ -408,6 +420,9 @@ PushResourceType ParseResourceType(const char* s) {
     if (std::strcmp(s, "FONT") == 0) {
         return PushResourceType::kFont;
     }
+    if (std::strcmp(s, "APP") == 0) {
+        return PushResourceType::kApp;
+    }
     return PushResourceType::kUnknown;
 }
 
@@ -448,6 +463,15 @@ bool ParsePushResourceObject(const cJSON* obj, CloudPushResource& out) {
     }
 
     const cJSON* resource_type = cJSON_GetObjectItemCaseSensitive(obj, "resourceType");
+    const auto type = ParseResourceType(cJSON_GetStringValue(resource_type));
+    if (type == PushResourceType::kUnknown) {
+        return false;
+    }
+    out = CloudPushResource{};
+    out.type = type;
+    if (type == PushResourceType::kApp) {
+        return AppStoreParsePush(obj, out);
+    }
     const cJSON* task_id = cJSON_GetObjectItemCaseSensitive(obj, "taskId");
     const cJSON* resource_id = cJSON_GetObjectItemCaseSensitive(obj, "resourceId");
     const cJSON* name = cJSON_GetObjectItemCaseSensitive(obj, "name");
@@ -456,20 +480,13 @@ bool ParsePushResourceObject(const cJSON* obj, CloudPushResource& out) {
     const cJSON* sha256 = cJSON_GetObjectItemCaseSensitive(obj, "sha256");
     const cJSON* format = cJSON_GetObjectItemCaseSensitive(obj, "format");
 
-    if (!cJSON_IsString(resource_type) || resource_type->valuestring == nullptr || !cJSON_IsString(task_id) ||
+    if (!cJSON_IsString(task_id) ||
         task_id->valuestring == nullptr || task_id->valuestring[0] == '\0' || !cJSON_IsString(name) ||
         name->valuestring == nullptr || name->valuestring[0] == '\0' || !cJSON_IsString(download_url) ||
         download_url->valuestring == nullptr || download_url->valuestring[0] == '\0') {
         return false;
     }
 
-    const PushResourceType type = ParseResourceType(resource_type->valuestring);
-    if (type == PushResourceType::kUnknown) {
-        return false;
-    }
-
-    out = CloudPushResource{};
-    out.type = type;
     out.task_id = task_id->valuestring;
     if (cJSON_IsString(resource_id) && resource_id->valuestring != nullptr) {
         out.resource_id = resource_id->valuestring;

@@ -118,6 +118,13 @@ static void WallpaperDirectoryTick(lv_timer_t*) {
         if (result.page != st.list.list_page) {
             return;
         }
+        if (result.ok && result.entries.empty() && result.page > 0) {
+            // 目录计数可能尚未完成，先回退一页，再按已知页数限制范围。
+            --st.list.list_page;
+            Wallpaper_ClampListPage();
+            RebuildListPage();
+            return;
+        }
         CancelThumbFill();
         DetachRasterUsers();
         st.list.files.clear();
@@ -344,7 +351,6 @@ void OnActiveHydrated(void* /*user*/) {
 
 void CollectWallpapers() {
     ClearListThumbnailCache();
-    Wallpaper_State().list.list_page = 0;
     RequestWallpaperDirectory(true);
 }
 

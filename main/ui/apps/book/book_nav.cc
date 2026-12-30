@@ -465,7 +465,7 @@ void WarnReaderWorkersBusy(const char* where) {
 }
 
 void ReleaseReaderSessionForLeave() {
-    BookAudiobookLeaveReader();
+    BookAudiobookApplyEnabled(false);
     CancelReaderPageWork();
     EndReadingTimeTracking();
     StopReaderAutoOrient();
@@ -639,7 +639,8 @@ void AttachReadBodyInput(lv_obj_t* obj) {
     lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
     // 页内热区：touch_feed 按下早震；业务回调里勿再 Pulse
     HapticAttachClick(obj);
-    lv_obj_add_event_cb(obj, OnReadContentClicked, LV_EVENT_CLICKED, nullptr);
+    const auto trigger = lv_obj_check_type(obj, &lv_image_class) ? LV_EVENT_SHORT_CLICKED : LV_EVENT_CLICKED;
+    lv_obj_add_event_cb(obj, OnReadContentClicked, trigger, nullptr);
 }
 
 void GoHomeFromBookAsync(void* /*user_data*/) {
@@ -666,10 +667,18 @@ void CancelListCoverFill() {
 // 作废正文插图后台解码；翻页 clean 前调用。
 void CancelPageImageLoad() {
     auto& st = Book_State();
+    st.reader.illustration_tap = {};
+    if (st.reader.illustration_preview) {
+        lv_obj_delete(st.reader.illustration_preview);
+    }
     st.reader.page_image_abort.store(true, std::memory_order_relaxed);
     st.reader.page_image_token.fetch_add(1);
     st.reader.page_image_pending.clear();
     st.reader.page_image_again = false;
+}
+
+bool ReaderNavigationPending() {
+    return pending || ready || (page_work_busy && !prefetching);
 }
 
 bool RequestReaderNavigation(BookNavKind kind, int value) {
@@ -679,7 +688,7 @@ bool RequestReaderNavigation(BookNavKind kind, int value) {
         return false;
     }
     const bool relative = kind == BookNavKind::kDelta || kind == BookNavKind::kChapterDelta;
-    if (relative && (pending || ready || (page_work_busy && !prefetching) ||
+    if (relative && (ReaderNavigationPending() ||
                      (st.reader.layout_busy.load() && !st.reader.session->StructurePending()) ||
                      BookFontReloadBusy() || st.reader.layout_again ||
                      st.reader.prefs_reopen_pending ||
@@ -827,7 +836,9 @@ static void PublishReaderPage(std::unique_ptr<ReaderPageResult> output) {
 }
 
 void PollReaderPageWork() {
+    #if !CONFIG_PRODUCT_GLOBAL
     BookAudiobookPoll();
+    #endif
     PollReaderAutoTurn();
     static FirmwareCacheReclaimer reclaimer(ReclaimReaderPrefetch, nullptr);
     std::lock_guard<std::recursive_mutex> cache_lock(prefetch_mutex);

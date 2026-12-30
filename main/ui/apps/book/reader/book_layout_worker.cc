@@ -254,9 +254,31 @@ void OnTocRowClicked(lv_event_t* e) {
     RenderReaderPage();
 }
 
+static bool IsIllustrationDoubleTap(BookUiState::Reader::IllustrationTap& last, lv_obj_t* target,
+                                    lv_point_t point, uint32_t now) {
+    constexpr uint32_t kIntervalMs = 500;
+    constexpr int kRadiusPx = 50;
+    const int dx = point.x - last.point.x;
+    const int dy = point.y - last.point.y;
+    if (last.target == target && now - last.tick <= kIntervalMs &&
+        dx * dx + dy * dy <= kRadiusPx * kRadiusPx) {
+        last = {};
+        return true;
+    }
+    // 超时、偏移过大或换图时，本次点击作为新的第一击。
+    last = {target, point, now};
+    return false;
+}
+
 void OnReadContentClicked(lv_event_t* e) {
     auto& st = Book_State();
-    if (st.reader.content == nullptr || lv_event_get_target(e) != st.reader.content) {
+    auto* target = static_cast<lv_obj_t*>(lv_event_get_target(e));
+    if (target == st.reader.content || st.reader.standby_paused ||
+        st.reader.read_chrome == BookUiState::ReadChrome::kSettings ||
+        st.reader.read_chrome == BookUiState::ReadChrome::kToc) {
+        st.reader.illustration_tap = {};
+    }
+    if (!st.reader.content || target != lv_event_get_current_target(e) || st.reader.standby_paused) {
         return;
     }
     if (st.reader.opening.load() || !st.reader.session || !st.reader.session->IsOpen()) {
@@ -269,6 +291,24 @@ void OnReadContentClicked(lv_event_t* e) {
     }
     if (st.reader.read_chrome == BookUiState::ReadChrome::kToc) {
         // 目录整页：页内触摸不退出、不翻页；仅盖板 vk 返回
+        return;
+    }
+    if (target != st.reader.content) {
+        static UiModal modal;
+        auto& preview = st.reader.illustration_preview;
+        lv_point_t point{};
+        if (preview || ReaderNavigationPending() || !ReadEventPoint(e, &point)) {
+            st.reader.illustration_tap = {};
+            return;
+        }
+        if (!IsIllustrationDoubleTap(st.reader.illustration_tap, target, point, lv_tick_get())) {
+            return;
+        }
+        auto* image = static_cast<RasterImage*>(lv_obj_get_user_data(target));
+        ScreenShowPhotoPreview(preview, modal, image->dsc, EpdContentRole::Illustration);
+        if (preview) {
+            lv_obj_set_user_data(preview, image);
+        }
         return;
     }
     lv_point_t pt = {};

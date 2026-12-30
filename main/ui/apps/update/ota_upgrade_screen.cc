@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -34,8 +35,9 @@ static constexpr uint32_t kDismissCompletionTimeoutMs = 3000;
 static constexpr size_t kVerCap = 48;
 static constexpr size_t kHintCap = 64;
 
-static std::atomic<bool> s_input_locked{false};
-static std::atomic<bool> s_ui_alive{false};
+enum class OtaView { None, Worker, Page, PageFailed };
+static std::atomic<OtaView> s_view{OtaView::None};
+static std::atomic<bool> s_input_locked{false}; // 后台写入即使建页失败也必须锁定输入
 static std::atomic<uint32_t> s_gen{0};
 
 static lv_obj_t* s_root = nullptr;
@@ -97,34 +99,21 @@ static void DrainSem(SemaphoreHandle_t sem) {
     }
 }
 
-static void ClearWidgetPtrs() {
+static void TeardownUi() {
+    lv_obj_t* root = s_root;
     s_root = nullptr;
     s_bar = nullptr;
     s_pct_lbl = nullptr;
     s_hint_lbl = nullptr;
     s_shown_percent = -1;
-}
-
-static void TeardownUi() {
-    lv_obj_t* root = s_root;
-    ClearWidgetPtrs();
-    s_ui_alive.store(false, std::memory_order_release);
+    s_view = OtaView::None;
     if (root != nullptr && lv_obj_is_valid(root)) {
         lv_obj_delete(root);
     }
 }
 
 static void ApplyPercentLocked(int percent) {
-    if (!s_ui_alive.load(std::memory_order_acquire) || s_bar == nullptr || s_pct_lbl == nullptr) {
-        return;
-    }
-    if (percent < 0) {
-        percent = 0;
-    }
-    if (percent > 100) {
-        percent = 100;
-    }
-    if (percent == s_shown_percent) {
+    if (!s_bar || !s_pct_lbl || percent == s_shown_percent) {
         return;
     }
     s_shown_percent = percent;
@@ -134,7 +123,7 @@ static void ApplyPercentLocked(int percent) {
     lv_label_set_text(s_pct_lbl, buf);
 }
 
-static void BuildUi(const char* current_ver, const char* new_ver) {
+static void BuildUi(OtaView view, const char* title_text, const char* current_ver, const char* new_ver) {
     ScreenFrontlightHide();
     TeardownUi();
 
@@ -144,12 +133,14 @@ static void BuildUi(const char* current_ver, const char* new_ver) {
     }
 
     lv_obj_t* parent = lv_layer_top();
-    if (parent == nullptr) {
-        ESP_LOGE(TAG, "lv_layer_top null");
+    lv_obj_t* root = parent ? lv_obj_create(parent) : nullptr;
+    if (!root) {
+        ESP_LOGE(TAG, "operation=show stage=create_overlay result=failed");
+        if (view == OtaView::Page) {
+            s_view = OtaView::PageFailed;
+        }
         return;
     }
-
-    lv_obj_t* root = lv_obj_create(parent);
     lv_obj_remove_style_all(root);
     lv_obj_set_size(root, LV_HOR_RES, LV_VER_RES);
     lv_obj_set_pos(root, 0, 0);
@@ -171,7 +162,7 @@ static void BuildUi(const char* current_ver, const char* new_ver) {
     const lv_font_t* font = UiFont();
 
     lv_obj_t* title = lv_label_create(panel);
-    lv_label_set_text(title, LangString_OTA_TITLE);
+    lv_label_set_text(title, title_text);
     lv_obj_set_style_text_font(title, font, 0);
     lv_obj_set_style_text_color(title, UiColorForeground(), 0);
     lv_obj_clear_flag(title, LV_OBJ_FLAG_CLICKABLE);
@@ -238,8 +229,8 @@ static void BuildUi(const char* current_ver, const char* new_ver) {
     s_pct_lbl = pct;
     s_hint_lbl = hint;
     s_shown_percent = 0;
-    s_ui_alive.store(true, std::memory_order_release);
-    ESP_LOGI(TAG, "overlay shown cur=%s new=%s", current_ver, new_ver);
+    s_view = view;
+    ESP_LOGI(TAG, "overlay shown");
 }
 
 static bool LvAsyncCallLocked(lv_async_cb_t cb, void* user_data) {
@@ -270,9 +261,9 @@ static void AsyncShow(void* p) {
     }
     // 过期 Show（已被更新 gen / 已 Dismiss）直接跳过建页
     if (slot->gen == s_gen.load(std::memory_order_acquire) && s_input_locked.load(std::memory_order_acquire)) {
-        BuildUi(slot->current, slot->next);
+        BuildUi(OtaView::Worker, LangString_OTA_TITLE, slot->current, slot->next);
     }
-    slot->ok = s_ui_alive.load(std::memory_order_acquire);
+    slot->ok = s_view == OtaView::Worker;
     if (s_show_done != nullptr) {
         xSemaphoreGive(s_show_done);
     }
@@ -280,7 +271,9 @@ static void AsyncShow(void* p) {
 
 static void AsyncDismiss(void* p) {
     auto* slot = static_cast<OtaUpgradeSyncSlot*>(p);
-    TeardownUi();
+    if (s_view == OtaView::Worker) {
+        TeardownUi();
+    }
     if (slot != nullptr) {
         slot->ok = true;
     }
@@ -291,7 +284,7 @@ static void AsyncDismiss(void* p) {
 
 static void AsyncApplyProgress(void* /*p*/) {
     s_prog_queued.store(false, std::memory_order_release);
-    if (!s_ui_alive.load(std::memory_order_acquire)) {
+    if (s_view != OtaView::Worker) {
         return;
     }
     const int percent = s_pending_percent.exchange(-1, std::memory_order_acq_rel);
@@ -314,7 +307,7 @@ static void AsyncHint(void* p) {
     if (msg == nullptr) {
         return;
     }
-    if (msg->gen == s_gen.load(std::memory_order_acquire) && s_ui_alive.load(std::memory_order_acquire) &&
+    if (msg->gen == s_gen.load(std::memory_order_acquire) && s_view == OtaView::Worker &&
         s_hint_lbl != nullptr && lv_obj_is_valid(s_hint_lbl)) {
         lv_label_set_text(s_hint_lbl, msg->text);
     }
@@ -367,31 +360,52 @@ bool OtaUpgradeScreen::Show(const char* current_version, const char* new_version
     return ok;
 }
 
-void OtaUpgradeScreen::SetProgress(int percent) {
-    if (!s_input_locked.load(std::memory_order_acquire)) {
+static void UpdateProgress(int percent, OtaView view) {
+    percent = std::clamp(percent, 0, 100);
+    if (view == OtaView::Worker) {
+        s_pending_percent.store(percent, std::memory_order_release);
+    } else if (percent == s_shown_percent) {
         return;
     }
-    if (percent < 0) {
-        percent = 0;
-    }
-    if (percent > 100) {
-        percent = 100;
-    }
-    s_pending_percent.store(percent, std::memory_order_release);
 
     const int64_t now_us = esp_timer_get_time();
     const int64_t last_us = s_last_prog_ui_us.load(std::memory_order_relaxed);
-    const bool force = (percent <= 0) || (percent >= 100);
-    if (!force && last_us != 0 && (now_us - last_us) < kProgUiIntervalUs) {
+    if (percent > 0 && percent < 100 && last_us && now_us - last_us < kProgUiIntervalUs) {
         return;
     }
     s_last_prog_ui_us.store(now_us, std::memory_order_relaxed);
 
-    if (s_prog_queued.exchange(true, std::memory_order_acq_rel)) {
+    // 页面轮询已持有 UI 锁，只有后台任务需要投递到 LVGL。
+    if (view == OtaView::Page) {
+        ApplyPercentLocked(percent);
+    } else if (!s_prog_queued.exchange(true, std::memory_order_acq_rel) &&
+               !LvAsyncCallLocked(AsyncApplyProgress, nullptr)) {
+        s_prog_queued.store(false, std::memory_order_release);
+    }
+}
+
+void OtaUpgradeScreen::SetProgress(int percent) {
+    if (s_input_locked) {
+        UpdateProgress(percent, OtaView::Worker);
+    }
+}
+
+void OtaUpgradeScreen::SetPageProgress(int percent, const char* title, const char* version) {
+    if (percent < 0) {
+        if (s_view == OtaView::Page || s_view == OtaView::PageFailed) {
+            TeardownUi();
+        }
         return;
     }
-    if (!LvAsyncCallLocked(AsyncApplyProgress, nullptr)) {
-        s_prog_queued.store(false, std::memory_order_release);
+    if (s_input_locked || OtaConfirmDialog::IsActive()) {
+        return;
+    }
+    if (s_view == OtaView::None) {
+        s_last_prog_ui_us = 0;
+        BuildUi(OtaView::Page, title ? title : LangString_OTA_TITLE, version && *version ? version : "—", "");
+    }
+    if (s_view == OtaView::Page) {
+        UpdateProgress(percent, OtaView::Page);
     }
 }
 
@@ -408,7 +422,7 @@ void OtaUpgradeScreen::SetHint(const char* hint) {
 }
 
 void OtaUpgradeScreen::Dismiss() {
-    if (!s_input_locked.load(std::memory_order_acquire) && !s_ui_alive.load(std::memory_order_acquire)) {
+    if (!s_input_locked.load(std::memory_order_acquire) && s_view != OtaView::Worker) {
         return;
     }
 
@@ -437,5 +451,5 @@ void OtaUpgradeScreen::Dismiss() {
 }
 
 bool OtaUpgradeScreen::IsActive() {
-    return s_input_locked.load(std::memory_order_acquire);
+    return s_input_locked || s_view == OtaView::Page;
 }

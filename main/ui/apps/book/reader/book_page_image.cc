@@ -94,11 +94,14 @@ static bool PageImageCancelled(const PageImageWorkerArg& ctx) {
     return st.reader.page_image_abort.load(std::memory_order_relaxed) || ctx.token != st.reader.page_image_token.load();
 }
 
-static bool DecodePageImage(const PageImageWorkItem& item, EpubDocument* epub, EbookDocument* ebook,
-                            RasterImage& image) {
+static bool DecodePageImage(const PageImageWorkerArg& ctx, const PageImageWorkItem& item, EpubDocument* epub,
+                            EbookDocument* ebook, RasterImage& image) {
     auto& abort = Book_State().reader.page_image_abort;
     if (epub) {
         return epub->DecodeItemImageToL8(item.href.c_str(), item.max_w, item.max_h, image, &abort);
+    }
+    if (ctx.format == BookFormat::kMobi || ctx.format == BookFormat::kFb2) {
+        return ctx.session->DecodeChapterImage(item.href.c_str(), item.max_w, item.max_h, image, &abort);
     }
     if (!ebook) {
         return false;
@@ -106,9 +109,7 @@ static bool DecodePageImage(const PageImageWorkItem& item, EpubDocument* epub, E
     uint32_t offset = 0;
     std::vector<uint8_t> bytes;
     return EbookDocument::ParseImageHref(item.href, offset) && ebook->LoadImageBlockBytes(offset, bytes) &&
-           DecodeImageToL8(
-               bytes.data(), bytes.size(), item.max_w, item.max_h, image,
-               [](void* context) { return static_cast<std::atomic<bool>*>(context)->load(); }, &abort);
+           DecodeImageToL8(bytes.data(), bytes.size(), item.max_w, item.max_h, image, ReaderImageCancelled, &abort);
 }
 
 static bool NextImageNeighbor(const PageImageWorkerArg& ctx, EpubDocument* epub, EbookDocument* ebook,
@@ -259,7 +260,7 @@ static void PageImageWorker(void* arg) {
                 bool ok = false;
                 {
                     SdAccessPermit permit;
-                    ok = DecodePageImage(item, epub_doc, ebook_doc.get(), *img) && !img->empty();
+                    ok = DecodePageImage(*ctx, item, epub_doc, ebook_doc.get(), *img) && !img->empty();
                 }
                 if (st.reader.page_image_abort.load(std::memory_order_relaxed) ||
                     ctx->token != st.reader.page_image_token.load()) {
@@ -322,7 +323,7 @@ static void PageImageWorker(void* arg) {
                     bool decoded = false;
                     {
                         SdAccessPermit permit;
-                        decoded = DecodePageImage(item, epub_doc, ebook_doc.get(), image);
+                        decoded = DecodePageImage(*ctx, item, epub_doc, ebook_doc.get(), image);
                     }
                     if (!decoded || image.empty() || PageImageCancelled(*ctx) || !prefetch.Valid()) {
                         exhausted[0] = exhausted[1] = true;
@@ -371,6 +372,15 @@ void AttachPageImageToSlot(lv_obj_t* slot, RasterImage* heap_img, EpdContentRole
         image,
         [](lv_event_t* ev) {
             auto* p = static_cast<RasterImage*>(lv_obj_get_user_data(static_cast<lv_obj_t*>(lv_event_get_target(ev))));
+            // 预览借用正文位图，先解除预览引用再释放像素。
+            auto& reader = Book_State().reader;
+            if (reader.illustration_tap.target == lv_event_get_target(ev)) {
+                reader.illustration_tap = {};
+            }
+            auto* preview = reader.illustration_preview;
+            if (preview && lv_obj_get_user_data(preview) == p) {
+                lv_obj_delete(preview);
+            }
             delete p;
         },
         LV_EVENT_DELETE, nullptr);
@@ -378,6 +388,10 @@ void AttachPageImageToSlot(lv_obj_t* slot, RasterImage* heap_img, EpdContentRole
     Book_DisableScroll(image);
     if (role == EpdContentRole::Illustration) {
         lv_obj_center(image);
+        const auto& session = Book_State().reader.session;
+        if (session && !session->IsPageImagesMode()) {
+            AttachReadBodyInput(image);
+        }
     }
 }
 

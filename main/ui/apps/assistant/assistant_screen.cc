@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include <new>
 #include <optional>
@@ -265,8 +266,12 @@ lv_obj_t* AssistantScreen::Create() {
     EpdStatusBar status = ScreenCreateStatusBar(scr);
     const lv_coord_t header_h = status.height;
     const lv_coord_t body_h = LV_VER_RES - header_h - kFooterH - kPageIndicatorH;
-    const auto content_inset = ScreenPageInset(kContentPadX);
-    Assistant_State().layout.viewport_w = LV_HOR_RES - content_inset * 2;
+    // 正文宽度取整字宽的倍数，余量均分到两侧。
+    const lv_coord_t min_inset = std::max<lv_coord_t>(ScreenPageInset(kContentPadX), kTextMinInset);
+    const lv_coord_t cell = Assistant_GlyphWidth(ui_font, 0x4E2D);
+    const lv_coord_t text_w = (LV_HOR_RES - min_inset * 2) / cell * cell;
+    const lv_coord_t content_inset = (LV_HOR_RES - text_w) / 2;
+    Assistant_State().layout.viewport_w = text_w;
     Assistant_State().layout.viewport_h = body_h - kContentPadY * 2;
     if (Assistant_State().layout.viewport_h < Assistant_FontLineHeight(ui_font)) {
         Assistant_State().layout.viewport_h = Assistant_FontLineHeight(ui_font);
@@ -288,7 +293,8 @@ lv_obj_t* AssistantScreen::Create() {
     lv_obj_set_width(content, LV_HOR_RES);
     lv_obj_set_height(content, body_h);
     lv_obj_set_style_radius(content, 0, 0);
-    lv_obj_set_style_pad_hor(content, content_inset, 0);
+    lv_obj_set_style_pad_left(content, content_inset, 0);
+    lv_obj_set_style_pad_right(content, LV_HOR_RES - content_inset - Assistant_State().layout.viewport_w, 0);
     lv_obj_set_style_pad_ver(content, kContentPadY, 0);
     lv_obj_set_style_border_width(content, 0, 0);
     lv_obj_set_style_bg_color(content, UiColorBackground(), 0);
@@ -317,7 +323,7 @@ lv_obj_t* AssistantScreen::Create() {
                  (header_h - Assistant_State().ptt.ptt_wave_max_h) / 2);
     lv_obj_add_flag(ptt_wave, LV_OBJ_FLAG_HIDDEN);
 
-    // 正文透明层只翻页，覆盖欢迎页但不覆盖顶栏或底栏。
+    // 正文透明层处理图片点击和翻页，不覆盖顶栏或底栏。
     auto* page_hit = lv_obj_create(scr);
     lv_obj_remove_style_all(page_hit);
     lv_obj_set_size(page_hit, LV_HOR_RES, body_h);

@@ -4,11 +4,11 @@
 
 #define LANG_DEFAULT_CODE BOARD_DEFAULT_LANGUAGE
 
-extern const char* LangCode;  // 当前 UI 语言码（zh-CN / en-US），可热切换
+extern const char* LangCode;  // 当前 UI 语言码（zh-CN / en-US / ru-RU），可热切换
 
 /**
  * @brief 切换 UI 语言并更新语言字符串指针
- * @param code "zh-CN" 或 "en-US"；其它值回退 en-US
+ * @param code "zh-CN"、"en-US" 或 "ru-RU"；其它值回退 en-US
  * @param persist true 时合并请求，异步写入当前固件版本的语言配置
  * @note 写入失败保留当前语言及待保存请求，后续保存请求可重试。
  * @return 语言实际发生变化时为 true
@@ -157,7 +157,6 @@ extern const char* LangString_SETTINGS_SCREEN_BLACK_DEPTH_DEFAULT;
 extern const char* LangString_SETTINGS_SCREEN_BLACK_DEPTH_MEDIUM;
 extern const char* LangString_SETTINGS_SCREEN_BLACK_DEPTH_STRONG;
 extern const char* LangString_SETTINGS_SCREEN_BLACK_DEPTH_HINT;
-extern const char* LangString_SETTINGS_VCOM_UNKNOWN;
 extern const char* LangString_SETTINGS_SCREEN_REFRESH_TITLE;
 extern const char* LangString_SETTINGS_SCREEN_REFRESH_CLEAR;
 extern const char* LangString_SETTINGS_SCREEN_REFRESH_CLEAR_HINT;
@@ -247,6 +246,7 @@ extern const char* LangString_SETTINGS_THEME_SLASH;
 extern const char* LangString_SETTINGS_LANG_TITLE;
 extern const char* LangString_SETTINGS_LANG_ZH_CN;
 extern const char* LangString_SETTINGS_LANG_EN_US;
+extern const char* LangString_SETTINGS_LANG_RU_RU;
 extern const char* LangString_DEVICE_BIND_TITLE;
 extern const char* LangString_DEVICE_BIND_STATUS;
 extern const char* LangString_DEVICE_PROFILE_FETCHING;
@@ -497,12 +497,18 @@ extern const char* LangString_OTA_HINT;
 extern const char* LangString_OTA_CONFIRM_FMT;
 extern const char* LangString_OTA_SD_CONFIRM_FMT;
 extern const char* LangString_BT_OTA_TITLE;
-extern const char* LangString_BT_OTA_SD_CONFIRM_FMT;
 extern const char* LangString_BT_OTA_FILE_INVALID;
-extern const char* LangString_BT_OTA_FILE_MISSING;
+extern const char* LangString_BT_OTA_VERSION_UNKNOWN;
+extern const char* LangString_BT_OTA_VERSION_TOO_LOW;
+extern const char* LangString_BT_OTA_CHECK_FAILED;
+extern const char* LangString_BT_OTA_NO_FIRMWARE;
+extern const char* LangString_BT_OTA_INFO_INVALID;
+extern const char* LangString_BT_OTA_DOWNLOADING;
+extern const char* LangString_BT_OTA_DOWNLOAD_FAILED;
 extern const char* LangString_OTA_UPGRADE_NOW;
 extern const char* LangString_OTA_IGNORE_VERSION;
 extern const char* LangString_OTA_REMIND_LATER;
+extern const char* LangString_COMMON_SERVICE_UNCONFIGURED;
 extern const char* LangString_COMMON_CANCEL;
 extern const char* LangString_COMMON_REMOVE;
 extern const char* LangString_COMMON_SELECT_ALL;
@@ -624,6 +630,7 @@ extern const char* LangString_BOOK_AUDIOBOOK_SELECT_VOICE;
 extern const char* LangString_BOOK_AUDIOBOOK_VOICE_COUNT_FMT;
 extern const char* LangString_BOOK_AUDIOBOOK_PREVIEW;
 extern const char* LangString_BOOK_AUDIOBOOK_PREVIEW_FAIL;
+extern const char* LangString_BOOK_AUDIOBOOK_COMIC_UNSUPPORTED;
 extern const char* LangString_BOOK_FOOTER_BATTERY;
 extern const char* LangString_BOOK_FOOTER_PROGRESS;
 extern const char* LangString_BOOK_FOOTER_TITLE;
@@ -659,7 +666,9 @@ extern const char* LangString_BOOK_READ_PCT_FMT;
 extern const char* LangString_BOOK_RECENT;
 extern const char* LangString_BOOK_SELECTED_FMT;
 extern const char* LangString_BOOK_DELETING;
-extern const char* LangString_BOOK_DELETE_STOPPING;
+extern const char* LangString_BOOK_WORKING;
+extern const char* LangString_BOOK_MOVE_TO;
+extern const char* LangString_BOOK_STOPPING;
 extern const char* LangString_BOOK_SHELF_TITLE;
 extern const char* LangString_BOOK_SEARCH_HINT;
 extern const char* LangString_BOOK_SEARCH_EMPTY;
@@ -691,6 +700,7 @@ extern const char* LangString_CLOUD_DOWNLOAD_FAIL;
 extern const char* LangString_CLOUD_EMPTY_ALL;
 extern const char* LangString_CLOUD_EMPTY_BOOK;
 extern const char* LangString_CLOUD_EMPTY_FONT;
+extern const char* LangString_CLOUD_EMPTY_APP;
 extern const char* LangString_CLOUD_EMPTY_WALLPAPER;
 extern const char* LangString_CLOUD_JSON_CREATE_FAIL;
 extern const char* LangString_CLOUD_JSON_PARSE_FAIL;
@@ -716,10 +726,12 @@ extern const char* LangString_CLOUD_SYNC_FAIL;
 extern const char* LangString_CLOUD_TAB_ALL;
 extern const char* LangString_CLOUD_TAB_BOOK;
 extern const char* LangString_CLOUD_TAB_FONT;
+extern const char* LangString_CLOUD_TAB_APPS;
 extern const char* LangString_CLOUD_TAB_WALLPAPER;
 extern const char* LangString_CLOUD_TASK_FAIL;
 extern const char* LangString_CLOUD_TYPE_BOOK;
 extern const char* LangString_CLOUD_TYPE_FONT;
+extern const char* LangString_CLOUD_TYPE_APP;
 extern const char* LangString_CLOUD_TYPE_WALLPAPER;
 extern const char* LangString_CLOUD_UNKNOWN_TYPE;
 extern const char* LangString_COMMON_DELETE;

@@ -435,12 +435,6 @@ static EpdDrawError Draw(EpdiyHighlevelState* hl, int mode, bool full, bool clea
 }
 
 static EpdDrawError FullRefreshBeforeFrame(EpdiyHighlevelState* hl) {
-    if (!effect_fb) {
-        last_error.store(EPD_DRAW_FAILED_ALLOC);
-        ++errors;
-        ESP_LOGE(TAG, "screen clean failed: missing buffer");
-        return EPD_DRAW_FAILED_ALLOC;
-    }
     uint8_t* target = hl->front_fb;
     memset(effect_fb, 255, fb_bytes);
     hl->front_fb = effect_fb;
@@ -676,43 +670,33 @@ static void Worker(void*) {
                 Pattern(hl->front_fb, pattern, pattern_phase);
             }
             const uint32_t draws_before = updates.load();
-            const bool clean_reveal = (full_gc || startup_frame) &&
-                                      screen_effect.load() == static_cast<int>(EpdEffect::Wipe);
-            const auto preparation = clean_reveal ? FullRefreshBeforeFrame(hl) : EPD_DRAW_SUCCESS;
+            // 开机和待机恢复首帧先清白，翻页效果只决定目标画面的显示方式。
+            const bool first_frame = startup_frame || light;
+            screen_change |= first_frame;
+            const auto page_effect = static_cast<EpdEffect>(
+                screen_change ? screen_effect.load() : (pattern < 0 ? reader_effect.load() : effect.load()));
+            const bool wipe = (screen_change || turn) && page_effect == EpdEffect::Wipe;
+            const bool clear_first = first_frame || (full_gc && wipe);
+            const auto preparation = clear_first && effect_fb ? FullRefreshBeforeFrame(hl) : EPD_DRAW_SUCCESS;
             const auto analysis = EpdAnalyzeChanges(hl->back_fb, hl->front_fb, fb_bytes);
             const int changed = analysis.changed;
             const bool binary_pages = analysis.binary;
             const int partials_before = partials.load();
-            // 推白模式先清理再显现；直接模式将开关机及待机目标一次上屏。
-            // 小范围状态更新同样累计局刷次数，避免长期刷新却无法触发清屏。
-            bool promote = !clean_reveal && (profile_full || full || state_unknown ||
-                                             (pattern < 0 && !stream && !scrolling && !scroll_settle && changed > 0 &&
-                                              partials.load() >= full_refresh_count.load()));
-            const auto page_effect = static_cast<EpdEffect>(
-                screen_change ? screen_effect.load() : (pattern < 0 ? reader_effect.load() : effect.load()));
+            const bool periodic = pattern < 0 && !stream && !scrolling && !scroll_settle && changed > 0 &&
+                                  partials_before >= full_refresh_count.load();
+            bool promote = clear_first ? !effect_fb : (profile_full || full || state_unknown || periodic);
             const bool gray_page_turn = turn && page_effect != EpdEffect::None && !binary_pages;
-            const bool wipe_screen = screen_change && page_effect == EpdEffect::Wipe;
-            const bool wipe_turn = turn && page_effect == EpdEffect::Wipe;
-            const int wipe_orient = screen_change || clean_reveal ? orient : EpdWipeOrient(orient, turn);
             bool combined = false;
-            if ((wipe_screen || wipe_turn || clean_reveal) && !promote && preparation == EPD_DRAW_SUCCESS) {
-                if (pattern < 0 && !gray_on_panel && binary_pages && effect_fb) {
-                    combined = Draw(hl, MODE_DU, false, false, false, EpdRefreshPageDraw::Binary, wipe_orient) ==
+            if (wipe && !promote && preparation == EPD_DRAW_SUCCESS) {
+                if (pattern < 0 && !gray_on_panel && effect_fb) {
+                    const auto page = binary_pages ? EpdRefreshPageDraw::Binary : EpdRefreshPageDraw::Gray;
+                    const int wipe_orient = screen_change ? orient : EpdWipeOrient(orient, turn);
+                    combined = Draw(hl, binary_pages ? MODE_DU : MODE_GL16, false, false, false, page, wipe_orient) ==
                                EPD_DRAW_SUCCESS;
-                    if (!combined) {
-                        promote = true;
-                    }
-                } else if (pattern < 0 && !gray_on_panel && effect_fb) {
-                    combined = Draw(hl, MODE_GL16, false, false, false, EpdRefreshPageDraw::Gray, wipe_orient) ==
-                               EPD_DRAW_SUCCESS;
-                    if (!combined) {
-                        promote = true;
-                    }
-                } else {
-                    promote = true;
                 }
+                promote = !combined;
             }
-            if (!promote && !screen_change && !wipe_turn && !clean_reveal) {
+            if (!promote && !screen_change && !wipe) {
                 Transition(hl, turn, page_effect, orient, gray_page_turn, reader_aa);
             }
             // A failed intermediate frame invalidates the physical baseline.
@@ -727,7 +711,7 @@ static void Worker(void*) {
             const bool reset_gray =
                 !full_gc && gray_on_panel && (pattern != static_cast<int>(EpdPattern::Gray) || promote || turn);
             bool deferred = false;
-            const bool can_defer = details && !screen_change && !full && !full_gc && !startup_frame && !light &&
+            const bool can_defer = details && !screen_change && !full && !full_gc &&
                                    !turn && !scrolling && !scroll_settle && !equalize_black && !state_unknown &&
                                    !panel_powered && pattern < 0;
             const auto result = preparation != EPD_DRAW_SUCCESS
@@ -761,7 +745,7 @@ static void Worker(void*) {
             if (result == EPD_DRAW_SUCCESS) {
                 profile_full = false;
                 gray_on_panel = pattern == static_cast<int>(EpdPattern::Gray);
-                if (actual_mode == MODE_GC16 || clean_reveal) {
+                if (actual_mode == MODE_GC16 || clear_first) {
                     partials.store(0);
                 } else if (changed > 0 || equalize_black) {
                     ++partials;
@@ -873,6 +857,9 @@ bool EpdRefreshInit() {
     render_fb = static_cast<uint8_t*>(heap_caps_aligned_alloc(16, fb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     pending_fb = static_cast<uint8_t*>(heap_caps_aligned_alloc(16, fb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     effect_fb = static_cast<uint8_t*>(heap_caps_aligned_alloc(16, fb_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!effect_fb) {
+        ESP_LOGW(TAG, "effect buffer unavailable, using direct full refresh for screen cleanup");
+    }
     // One immutable old page plus a small column table, allocated once.
     const size_t column_bytes = std::max(epd_width(), epd_height()) * sizeof(EpdRippleColumn);
     effect_source_fb = static_cast<uint8_t*>(
