@@ -35,7 +35,6 @@
 #include "sysmgmt/system_control.h"
 #include "sysmgmt/system_state.h"
 #include "sysmgmt/tasks/task_executor.h"
-#include "sysmgmt/update/bt_chip_update.h"
 #include "sysmgmt/update/firmware_update.h"
 #include "ui/common/drawing/a2ui/a2ui_img_cache.h"
 #include "ui/common/drawing/display.h"
@@ -254,7 +253,6 @@ bool Application::Start() try {
     ESP_LOGI(TAG, "Boot core ready; activation polling and PTT enabled");
     FirmwareMemoryCheckpoint("boot-complete");
     conversation.OnSystemReady();
-    BtChipUpdate::RequestOnBoot();
 
     ESP_LOGI(TAG, "Boot background warmup begin");
     BootStandbyCheckpoint();

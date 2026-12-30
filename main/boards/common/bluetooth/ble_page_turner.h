@@ -36,6 +36,7 @@ enum class BlePageTurnerModel : uint8_t {
     kKeyKeyProBLE3,  // KeyKey Pro BLE3
     kKeyKeyMiniBLE3, // KeyKey Mini BLE3（与 Mini/Pro 共用键盘 HID 报告）
     kHbtr002XT,      // HBTR002-XT
+    kFreeM,          // Free-M
     kCount,          // 机型数量，不用于持久化
 };
 
@@ -56,6 +57,8 @@ constexpr const char* BlePageTurnerModelName(BlePageTurnerModel model) {
             return "HBTR003-X";
         case BlePageTurnerModel::kHbtr002XT:
             return "HBTR002-XT";
+        case BlePageTurnerModel::kFreeM:
+            return "Free-M";
         case BlePageTurnerModel::kKeyKeyMiniBLE1:
             return "KeyKey Mini BLE1";
         case BlePageTurnerModel::kKeyKeyProBLE3:
@@ -73,17 +76,15 @@ constexpr bool BlePageTurnerUsesHbtrGesture(BlePageTurnerModel model) {
            model == BlePageTurnerModel::kHbtr002XT;
 }
 
-/** @brief 是否为 KeyKey 系列（共用键盘 HID 报告：report id 1、PageUp 0x4B / PageDown 0x4E） */
+/** @brief 是否为 KeyKey 系列（本地新增 Mini BLE3：L2 单字节方向报告，Report ID 7 或键盘报告） */
 constexpr bool BlePageTurnerIsKeyKeyModel(BlePageTurnerModel model) {
     return model == BlePageTurnerModel::kKeyKeyMiniBLE1 || model == BlePageTurnerModel::kKeyKeyProBLE3 ||
            model == BlePageTurnerModel::kKeyKeyMiniBLE3;
 }
 
-/** @brief 判断机型是否已有可学习的翻页按键协议 */
+/** @brief 所有已支持的翻页器均可学习按键，排除无效型号 */
 constexpr bool BlePageTurnerSupportsButtonLearning(BlePageTurnerModel model) {
-    return model == BlePageTurnerModel::kFree2 || model == BlePageTurnerModel::kFree2R ||
-           model == BlePageTurnerModel::kFree3R || model == BlePageTurnerModel::kSmart1E ||
-           BlePageTurnerUsesHbtrGesture(model) || BlePageTurnerIsKeyKeyModel(model);
+    return model < BlePageTurnerModel::kCount;
 }
 
 struct BlePageTurnerDevice {
@@ -140,7 +141,7 @@ void BlePageTurnerInit(BlePageTurnerCommandHandler handler);
 /** @brief 处理限时自动连接；由现有 UI 轮询调用，不阻塞 */
 void BlePageTurnerPoll();
 
-/** @brief 设置自动连接开关；关闭后在后台完整释放 BLE 协议栈并保存设置，再次开启时重新初始化 */
+/** @brief 设置并保存自动连接开关，关闭后在设备管理页外释放 BLE 协议栈 */
 bool BlePageTurnerSetEnabled(bool enabled);
 
 /** @brief 进入待机暂停蓝牙活动，退出待机按原开关重新搜索 */
@@ -149,10 +150,13 @@ void BlePageTurnerSetStandby(bool standby);
 /** @brief 获取翻页器状态及扫描结果的副本 */
 BlePageTurnerSnapshot BlePageTurnerGetSnapshot();
 
-/** @brief 异步扫描可识别翻页器；后台刷新保留上一轮结果，完成后移除未发现设备 */
-bool BlePageTurnerScan(BlePageTurnerCommandHandler handler, bool keep_results = false);
+/** @brief 设备管理页打开期间维持 BLE 协议栈，离页后按自动连接开关决定是否释放 */
+void BlePageTurnerSetManaging(bool managing);
 
-/** @brief 取消设备管理扫描；自动连接已关闭时，退出扫描后在后台释放 BLE 协议栈 */
+/** @brief 发起设备管理扫描，后台刷新保留上一轮结果，完成后移除未发现设备 */
+bool BlePageTurnerScan(bool keep_results);
+
+/** @brief 取消设备管理扫描并保留扫描结果 */
 void BlePageTurnerStopScan();
 
 /** @brief 按地址异步连接扫描列表中的设备，避免后台刷新导致条目索引变化 */

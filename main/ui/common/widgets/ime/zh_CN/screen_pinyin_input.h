@@ -16,8 +16,5 @@ lv_obj_t* ScreenPinyinInputCreate(lv_obj_t* parent, lv_obj_t* textarea, std::fun
  */
 bool ScreenPinyinInputBindForm(lv_obj_t* layer, lv_obj_t* textarea, lv_obj_t* footer);
 
-/** @brief 获取候选栏收起时的底部键盘高度，包含四周留白 */
-lv_coord_t ScreenPinyinInputPreferredHeight();
-
 /** @brief 清空输入框与待选词，保持键盘展开 */
 void ScreenPinyinInputClear(lv_obj_t* keyboard);

@@ -89,97 +89,101 @@ bool DownloadPushResource(const CloudPushResource& item, std::string& err_out, C
     return false;
 }
 
-bool AckPushResourceDownloaded(const CloudPushResource& item, std::string& err_out, DownloadGate* gate) try {
+CloudResourceOutcome AckPushResourceDownloaded(PushResourceType type, const std::string& task_id,
+                                               std::string& err_out, DownloadGate* gate) try {
     err_out.clear();
     if (gate && gate->IsCancelled()) {
         err_out = LangString_CLOUD_CANCELLED;
-        return false;
+        return CloudResourceOutcome::Saved;
     }
-    if (item.task_id.empty()) {
+    if (task_id.empty()) {
         err_out = LangString_CLOUD_MISSING_TASK_ID;
-        return false;
+        return CloudResourceOutcome::Saved;
     }
 
     PowerNeedHold hold_net(PowerNeed::OtaDownload);
     if (!Board::GetInstance().EnsureNetworkReady()) {
         err_out = LangString_CLOUD_NET_NOT_READY;
-        return false;
+        return CloudResourceOutcome::Saved;
     }
 
     auto network = Board::GetInstance().GetNetwork();
     if (network == nullptr) {
         err_out = LangString_CLOUD_NO_NETWORK;
-        return false;
+        return CloudResourceOutcome::Saved;
     }
     auto http = network->CreateHttp(0);
     if (http == nullptr) {
         err_out = LangString_CLOUD_CONN_FAIL;
-        return false;
+        return CloudResourceOutcome::Saved;
     }
 
     DownloadGate::Binding binding(gate, http.get(), true);
     if (!binding) {
         err_out = LangString_CLOUD_CANCELLED;
-        return false;
+        return CloudResourceOutcome::Saved;
     }
 
     cJSON* root = cJSON_CreateObject();
     if (root == nullptr) {
         ESP_LOGE(kPushResourcesTag, "operation=acknowledge_resource stage=create_json result=failed");
         err_out = LangString_CLOUD_JSON_CREATE_FAIL;
-        return false;
+        return CloudResourceOutcome::Saved;
     }
-    const bool valid = cJSON_AddStringToObject(root, "taskId", item.task_id.c_str()) != nullptr;
+    const bool valid = cJSON_AddStringToObject(root, "taskId", task_id.c_str()) != nullptr;
     std::unique_ptr<char, decltype(&cJSON_free)> printed(valid ? cJSON_PrintUnformatted(root) : nullptr, cJSON_free);
     cJSON_Delete(root);
     if (!printed) {
         ESP_LOGE(kPushResourcesTag, "operation=acknowledge_resource stage=serialize_json result=failed");
         err_out = LangString_CLOUD_JSON_SERIALIZE_FAIL;
-        return false;
+        return CloudResourceOutcome::Saved;
     }
     std::string body(printed.get());
 
     const std::string url = ApiPushResourcesUrl();
     if (url.empty()) {
         ESP_LOGI(kPushResourcesTag, "operation=acknowledge_resource result=skipped reason=endpoints_blank");
-        return true;
+        return type == PushResourceType::kApp ? CloudResourceOutcome::Saved : CloudResourceOutcome::Acknowledged;
     }
     http->SetTimeout(kPushResourcesHttpTimeoutMs);
     ApiApplyJsonHeaders(http);
     http->SetContent(std::move(body));
     if (!http->Open("DELETE", url)) {
         err_out = LangString_CLOUD_REQUEST_FAIL;
-        return false;
+        return CloudResourceOutcome::Saved;
     }
 
     const int status = http->GetStatusCode();
     const std::string resp = http->ReadAll();
     http->Close();
+    const bool app = type == PushResourceType::kApp;
     if (status < 200 || status >= 300) {
         err_out = LangString_CLOUD_REQUEST_FAIL;
-        return false;
-    }
-
-    if (!resp.empty()) {
-        std::unique_ptr<cJSON, decltype(&cJSON_Delete)> resp_root(cJSON_Parse(resp.c_str()), cJSON_Delete);
-        if (resp_root) {
-            const cJSON* code = cJSON_GetObjectItemCaseSensitive(resp_root.get(), "code");
-            if (cJSON_IsNumber(code) && code->valueint != 0) {
-                const cJSON* msg = cJSON_GetObjectItemCaseSensitive(resp_root.get(), "msg");
-                if (cJSON_IsString(msg) && msg->valuestring != nullptr && msg->valuestring[0] != '\0') {
-                    err_out = msg->valuestring;
-                } else {
-                    err_out = LangString_CLOUD_API_ERROR;
-                }
-                return false;
-            }
+        ESP_LOGW(kPushResourcesTag, "operation=acknowledge_resource stage=http status=%d", status);
+        if (app && status >= 400 && status < 500 && status != 408 && status != 429) {
+            return CloudResourceOutcome::Rejected;
         }
+        return CloudResourceOutcome::Saved;
     }
 
-    ESP_LOGI(kPushResourcesTag, "operation=acknowledge_resource result=success type=%u", unsigned(item.type));
-    return true;
+    std::unique_ptr<cJSON, decltype(&cJSON_Delete)> reply(resp.empty() ? nullptr : cJSON_Parse(resp.c_str()), cJSON_Delete);
+    const auto* code = cJSON_GetObjectItemCaseSensitive(reply.get(), "code");
+    // 普通文件允许空响应，应用任务必须收到明确的成功码。
+    if (app ? (!cJSON_IsNumber(code) || code->valuedouble != 0) : (cJSON_IsNumber(code) && code->valueint != 0)) {
+        const auto* msg = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(reply.get(), "msg"));
+        err_out = msg && *msg ? msg : LangString_CLOUD_API_ERROR;
+        const int value = cJSON_IsNumber(code) ? code->valueint : 0;
+        ESP_LOGW(kPushResourcesTag, "operation=acknowledge_resource stage=response result=unconfirmed code=%d", value);
+        if (app && value && value != 408 && value != 429 && (value < 500 || value > 599)) {
+            return CloudResourceOutcome::Rejected;
+        }
+        return CloudResourceOutcome::Saved;
+    }
+
+    ESP_LOGI(kPushResourcesTag, "operation=acknowledge_resource result=success type=%u", unsigned(type));
+    return CloudResourceOutcome::Acknowledged;
 } catch (const std::bad_alloc&) {
     err_out.clear();
     ESP_LOGE(kPushResourcesTag, "operation=acknowledge_resource stage=allocate result=no_memory");
-    return false;
+    return CloudResourceOutcome::Saved;
 }

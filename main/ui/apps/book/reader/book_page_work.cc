@@ -41,7 +41,7 @@ bool StartReaderPageWork(std::unique_ptr<ReaderPageResult> result) {
     work->rtl = BookReaderPrefsTextDirection() == kBookReaderTextRightToLeft;
     work->underline = BookReaderPrefsUnderlineMode();
     work->antialias = BookReaderPrefsAntialias() != 0;
-    const int background = st.reader.session->IsPageImagesMode() ? 0 : BookReaderPrefsBackground();
+    const int background = BookReaderPrefsBackground();
     work->result->background_mode = background;
     const auto background_area = ReadBackgroundArea();
     work->screen_width = lv_area_get_width(&background_area);

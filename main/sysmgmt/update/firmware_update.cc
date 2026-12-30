@@ -148,12 +148,12 @@ FirmwareCheckResult FirmwareUpdate::QueryVersion(const std::function<bool()>& st
     }
     result.version = client.GetFirmwareVersion();
     result.url = client.GetFirmwareUrl();
-    if (result.version.empty() && result.url.empty()) {
+    if (result.url.empty()) {
         result.status = FirmwareCheckStatus::Current;
         return result;
     }
     bool newer = false;
-    if (!FirmwareVersionIsNewer(result.current, result.version, newer) || result.url.empty()) {
+    if (!FirmwareVersionIsNewer(result.current, result.version, newer)) {
         ESP_LOGE(TAG, "operation=query_firmware result=invalid_metadata");
         return result;
     }

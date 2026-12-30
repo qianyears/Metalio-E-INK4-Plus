@@ -13,6 +13,7 @@ struct SettingsLangOption {
 static constexpr SettingsLangOption kLangOptions[] = {
     {"zh-CN", &LangString_SETTINGS_LANG_ZH_CN},
     {"en-US", &LangString_SETTINGS_LANG_EN_US},
+    {"ru-RU", &LangString_SETTINGS_LANG_RU_RU},
 };
 
 const char* SettingsLanguageName() {

@@ -18,6 +18,9 @@ std::string CloudBookTask::FileExtension() const {
     if (format == "EBOOK_V1" || format == "EBOOK") {
         return ".ebook";
     }
+    if (format == "FB2") {
+        return ".fb2";
+    }
     if (format == "EPUB") {
         return ".epub";
     }
@@ -110,7 +113,8 @@ bool DownloadCloudBook(const CloudBookTask& task, std::string& err_out, CloudDow
 
     DeleteBookCoverSidecar(final_path.c_str());
     const BookFormat fmt = DetectFormatByPath(final_path.c_str());
-    if ((fmt == BookFormat::kEbook || fmt == BookFormat::kEpub) && !SaveBookCoverSidecar(final_path.c_str())) {
+    if ((fmt == BookFormat::kEbook || IsChapterBookFormat(fmt)) &&
+        !SaveBookCoverSidecar(final_path.c_str())) {
         ESP_LOGW(TAG, "operation=cover source=book_content result=unavailable");
     }
     // 磁盘书库已变；读侧 Ensure/首页 Load 前勿复用旧缓存

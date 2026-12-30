@@ -206,7 +206,6 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
 
     const bool boot = (mode == OtaConfirmDialog::Mode::Boot);
     const bool sd = (mode == OtaConfirmDialog::Mode::Sd);
-    const bool bt_sd = (mode == OtaConfirmDialog::Mode::BtSd);
 
     lv_obj_t* card = lv_obj_create(root);
     lv_obj_remove_style_all(card);
@@ -223,8 +222,6 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
     char msg[kMsgCap];
     if (sd) {
         std::snprintf(msg, sizeof(msg), LangString_OTA_SD_CONFIRM_FMT, current_ver);
-    } else if (bt_sd) {
-        std::snprintf(msg, sizeof(msg), LangString_BT_OTA_SD_CONFIRM_FMT, current_ver);
     } else {
         std::snprintf(msg, sizeof(msg), LangString_OTA_CONFIRM_FMT, new_ver);
     }
@@ -279,7 +276,7 @@ void BuildUi(const char* current_ver, const char* new_ver, OtaConfirmDialog::Mod
     s_root = root;
     s_window_modal.Bind(root, [](void*) { FinishChoice(OtaConfirmDialog::Choice::RemindLater); });
     s_ui_alive.store(true, std::memory_order_release);
-    ESP_LOGI(TAG, "shown mode=%s cur=%s new=%s", boot ? "boot" : (sd ? "sd" : (bt_sd ? "bt_sd" : "about")),
+    ESP_LOGI(TAG, "shown mode=%s cur=%s new=%s", boot ? "boot" : (sd ? "sd" : "about"),
              current_ver, new_ver);
 }
 
@@ -428,8 +425,9 @@ bool OtaConfirmDialog::IsActive() {
     return s_input_locked.load(std::memory_order_acquire);
 }
 
-void OtaConfirmDialog::ShowMissingPackageNotice() {
-    if (!ScreenLvAsync([](void*) { ScreenShowToast(LangString_BT_OTA_FILE_MISSING); })) {
+void OtaConfirmDialog::ShowNotice(const char* text) {
+    if (!ScreenLvAsync([](void* message) { ScreenShowToast(static_cast<const char*>(message)); },
+                       const_cast<char*>(text))) {
         ESP_LOGW(TAG, "operation=notify result=ui_queue_full");
     }
 }

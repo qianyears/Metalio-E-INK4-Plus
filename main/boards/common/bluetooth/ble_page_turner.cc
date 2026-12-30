@@ -18,15 +18,11 @@
 #include "infra/storage/settings.h"
 #include "free2_buttons.h"
 #include "free3r_buttons.h"
-#include "hbtr_gesture_buttons.h"
+#include "gesture_buttons.h"
 #include "keykey_buttons.h"
 #include "smart1e_buttons.h"
 
 static constexpr const char* TAG = "BlePageTurner";
-
-static constexpr bool IsKeyKeyModel(BlePageTurnerModel model) {
-    return BlePageTurnerIsKeyKeyModel(model);
-}
 
 static const ble_uuid16_t kService = BLE_UUID16_INIT(0x1812);
 static const ble_uuid16_t kReport = BLE_UUID16_INIT(0x2a4d);
@@ -51,7 +47,7 @@ static std::atomic<bool> s_synced{false};
 static std::atomic<bool> s_host_running{false};  // 主机任务已建立，允许在未同步或重置后停止
 static ble_npl_event s_control;
 static uint8_t s_pressed_key = 0;  // 过滤同一协议按压中的重复非零报告
-static HbtrGestureButtonsDecoder s_hbtr_gesture_buttons;
+static GestureButtonsDecoder s_gesture_buttons;
 enum class BlePageTurnerRequest {
     kBind,          // 保存学习得到的按键绑定
     kAutoScan,      // 自动连接扫描
@@ -100,15 +96,12 @@ static bool s_pairing_reference = false;
 static std::atomic<bool> s_stopping{false};
 static std::atomic<bool> s_host_stopped{false};
 static std::atomic<bool> s_suspended{false};
-static int64_t s_connecting_since = 0;   // 连接阶段开始时刻，用于卡死自恢复
-static char s_forget_address[18] = {};   // 待执行的“忘记设备”地址（先在断开后重提）
-static bool s_forget_pending = false;
 static bool s_release_pending = false;  // 由 s_mutex 保护，完整释放前禁止重新启动
 static bool s_release_queued = false;   // 由 s_mutex 保护，复用现有后台回收任务
-static bool s_scan_pending = false;     // 释放期间重新进入设备管理，完成后再扫描
 static int64_t s_release_retry = 0;     // 初始化未完成或释放失败时延后重试
 static bool s_auto_scan = false;
 static bool s_manual_discovery = false;     // 由 s_mutex 保护，设备管理持有扫描
+static bool s_managing = false;             // 由 s_mutex 保护，设备管理页打开期间保留协议栈
 static bool s_stop_scan_requested = false;  // 由 BLE 任务取消扫描，不覆盖连接等请求
 static bool s_scan_seen[kBlePageTurnerMaxDevices] = {};
 static bool s_enabled_dirty = false;
@@ -200,8 +193,16 @@ static void QueuePreferenceWrite() {
 static int Descriptor(uint16_t connection, const ble_gatt_error* error, uint16_t, const ble_gatt_dsc* descriptor,
                       void*);
 
+static bool UsesFree2Buttons() {
+    return s_model == BlePageTurnerModel::kFree2 || s_model == BlePageTurnerModel::kFree2R;
+}
+
+static bool UsesKeyKeyButtons() {
+    return BlePageTurnerIsKeyKeyModel(s_model);
+}
+
 static void CancelInput() {
-    s_hbtr_gesture_buttons.Reset();
+    s_gesture_buttons.Reset();
     if (s_pressed_key) {
         ESP_LOGD(TAG, "button=%c phase=cancel", 'A' + s_pressed_key - 1);
     }
@@ -420,11 +421,6 @@ static void DiscoverDescriptor() {
 }
 
 static void SetStateLocked(BlePageTurnerState state) {
-    if (state == BlePageTurnerState::kConnecting) {
-        s_connecting_since = esp_timer_get_time();
-    } else {
-        s_connecting_since = 0;
-    }
     if (state != BlePageTurnerState::kConnected) {
         CancelInput();
     }
@@ -548,15 +544,15 @@ static int Referenced(uint16_t connection, const ble_gatt_error* error, ble_gatt
                 Fail(BLE_HS_EBADDATA);
             } else {
                 s_reports[s_subscribing].buttons =
-                    ((s_model == BlePageTurnerModel::kFree2 || s_model == BlePageTurnerModel::kFree2R) &&
-                     Free2ButtonsIsButtonReport(reference[0], reference[1])) ||
+                    (UsesFree2Buttons() && Free2ButtonsIsButtonReport(reference[0], reference[1])) ||
                     (s_model == BlePageTurnerModel::kFree3R &&
                      Free3RButtonsIsButtonReport(reference[0], reference[1])) ||
                     (s_model == BlePageTurnerModel::kSmart1E &&
                      Smart1EButtonsIsButtonReport(reference[0], reference[1])) ||
                     (BlePageTurnerUsesHbtrGesture(s_model) &&
                      HbtrGestureButtonsIsButtonReport(reference[0], reference[1])) ||
-                    (IsKeyKeyModel(s_model) && KeyKeyButtonsIsButtonReport(reference[0], reference[1]));
+                    (s_model == BlePageTurnerModel::kFreeM && reference[0] == kFreeMGestureReportId) ||
+                    (UsesKeyKeyButtons() && KeyKeyButtonsIsButtonReport(reference[0], reference[1]));
                 ++s_input_reports;
                 EnableNotifications();
             }
@@ -662,7 +658,7 @@ static void StartScan(bool automatic, bool keep_results) {
     params.passive = 0;
     params.itvl = 0x80;
     params.window = 0x30;
-    const int duration = automatic ? 3000 : 5000;
+    constexpr int duration = 3000;  // 自动连接与设备管理共用的单轮扫描时长，单位 ms
     ESP_LOGD(TAG, "Scanning page turners, duration=%dms auto=%d", duration, automatic);
     const int rc = ble_gap_disc(s_own_address, duration, &params, GapEvent, nullptr);
     if (rc) {
@@ -780,7 +776,7 @@ static void Control(ble_npl_event*) {
             index = FindSaved(address);
         }
     }
-    if (stop_scan) {
+    if (stop_scan && !s_auto_scan) {
         if (ble_gap_disc_active()) {
             const int rc = ble_gap_disc_cancel();
             if (rc && rc != BLE_HS_EALREADY) {
@@ -828,13 +824,6 @@ static void Control(ble_npl_event*) {
             StartScan(true);
         }
     } else if (request == BlePageTurnerRequest::kScan || request == BlePageTurnerRequest::kRefreshScan) {
-        if (ble_gap_disc_active() && (s_auto_scan || request == BlePageTurnerRequest::kScan)) {
-            const int rc = ble_gap_disc_cancel();
-            if (rc && rc != BLE_HS_EALREADY) {
-                Fail(rc);
-                return;
-            }
-        }
         StartScan(false, request == BlePageTurnerRequest::kRefreshScan);
     } else if (request == BlePageTurnerRequest::kConnect || request == BlePageTurnerRequest::kConnectSaved ||
                request == BlePageTurnerRequest::kAutoConnect) {
@@ -870,18 +859,6 @@ static void Control(ble_npl_event*) {
         }
     } else if (request == BlePageTurnerRequest::kForget) {
         if (ble_gap_conn_active()) {
-            ble_gap_conn_desc desc{};
-            const bool target = s_connection != BLE_HS_CONN_HANDLE_NONE && !ble_gap_conn_find(s_connection, &desc) &&
-                                !ble_addr_cmp(&desc.peer_id_addr, &address);
-            if (!target) {
-                return;
-            }
-            // 目标设备仍连着：先断开，断开事件里重新提交忘记请求
-            char text[18];
-            FormatAddress(text, address);
-            std::snprintf(s_forget_address, sizeof(s_forget_address), "%s", text);
-            s_forget_pending = true;
-            ble_gap_terminate(s_connection, BLE_ERR_REM_USER_CONN_TERM);
             return;
         }
         if (ble_gap_disc_active()) {
@@ -965,6 +942,7 @@ static int GapEvent(ble_gap_event* event, void*) {
         case BLE_GAP_EVENT_DISC_COMPLETE: {
             std::lock_guard<std::mutex> lock(s_mutex);
             if (!s_auto_scan) {
+                s_manual_discovery = false;
                 int kept = 0;
                 for (int i = 0; i < s_status.count; ++i) {
                     if (s_scan_seen[i]) {
@@ -1019,11 +997,6 @@ static int GapEvent(ble_gap_event* event, void*) {
             s_connection = BLE_HS_CONN_HANDLE_NONE;
             s_report_count = 0;
             SetState(s_after_disconnect);
-            if (s_forget_pending) {
-                s_forget_pending = false;
-                Submit(BlePageTurnerRequest::kForget, -1, true, s_forget_address);
-                break;
-            }
             if (s_switching) {
                 s_switching = false;
                 if (BlePageTurnerGetSnapshot().enabled && !s_suspended) {
@@ -1080,27 +1053,30 @@ static int GapEvent(ble_gap_event* event, void*) {
                              report.attr_handle, report_id, length, offset, text);
                 }
             }
-            const int max_length = IsKeyKeyModel(s_model) ? 9 : 4;
+            uint8_t bytes[16];
+            const int max_length = UsesKeyKeyButtons() ? 9 : (s_model == BlePageTurnerModel::kFreeM ? 6 : 4);
             if (report.conn_handle != s_connection || !s_input_reports ||
                 BlePageTurnerGetSnapshot().state != BlePageTurnerState::kConnected || length < 1 ||
                 length > max_length) {
                 break;
             }
-            uint8_t bytes[16];
             if (os_mbuf_copydata(report.om, 0, length, bytes)) {
                 ESP_LOGW(TAG, "Input read failed: handle=%u len=%d", report.attr_handle, length);
                 break;
             }
-            if (IsKeyKeyModel(s_model)) {
-                // KeyKey：Mini BLE1 / Pro BLE3 为 8 字节键盘报告；Mini BLE3 实测为 1 字节 01/02/00 指令。
+            if (UsesKeyKeyButtons()) {
+                // KeyKey：L2 单字节方向指令（Report ID 7，本地实测部分设备不带 Report ID 前缀），
+                // 兼容旧 8 字节键盘报告（Report ID 1，data[2] = 4B/4E）。
                 // 通知特征句柄可能与描述符推导的记录不一致，这里按机型直接解码，不依赖句柄匹配。
                 const uint8_t* payload = bytes;
                 size_t payload_length = static_cast<size_t>(length);
-                if (length == 9 && bytes[0] == kKeyKeyButtonsReportId) {
+                if (length == 9 && (bytes[0] == kKeyKeyButtonsReportId || bytes[0] == kKeyKeyButtonsKeyboardReportId)) {
                     payload = bytes + 1;
                     payload_length = 8;
                 }
-                const uint8_t key = KeyKeyButtonsDecode(kKeyKeyButtonsReportId, payload, payload_length);
+                const uint8_t key = payload_length == 1
+                                        ? KeyKeyButtonsDecode(kKeyKeyButtonsReportId, payload, payload_length)
+                                        : KeyKeyButtonsDecode(kKeyKeyButtonsKeyboardReportId, payload, payload_length);
                 if (key == kKeyKeyButtonsInvalid) {
                     break;
                 }
@@ -1121,18 +1097,19 @@ static int GapEvent(ble_gap_event* event, void*) {
                 break;
             }
             std::lock_guard<std::mutex> lock(s_mutex);
-            if (BlePageTurnerUsesHbtrGesture(s_model)) {
-                const auto key = s_hbtr_gesture_buttons.Decode(s_reports[index].id, bytes, length);
-                if (key != kHbtrGestureButtonsInvalid) {
+            const uint8_t id = s_reports[index].id;
+            if (BlePageTurnerUsesHbtrGesture(s_model) || s_model == BlePageTurnerModel::kFreeM) {
+                const auto key = s_gesture_buttons.Decode(id, bytes, length);
+                if (key != kGestureButtonsInvalid) {
                     InputLocked(key);
                     InputLocked(0);
                 }
                 break;
             }
             const uint8_t key = s_model == BlePageTurnerModel::kSmart1E ? Smart1EButtonsDecode(bytes, length)
-                                : s_model == BlePageTurnerModel::kFree3R
-                                    ? Free3RButtonsDecode(bytes, length)
-                                    : Free2ButtonsDecode(s_reports[index].id, bytes, length);
+                              : s_model == BlePageTurnerModel::kFree3R  ? Free3RButtonsDecode(bytes, length)
+                              : UsesKeyKeyButtons()                     ? KeyKeyButtonsDecode(id, bytes, length)
+                                                                        : Free2ButtonsDecode(id, bytes, length);
             if (key == kFree2ButtonsInvalid) {
                 break;
             }
@@ -1144,9 +1121,8 @@ static int GapEvent(ble_gap_event* event, void*) {
             if (index == s_active_button_report) {
                 InputLocked(key);
                 // 单字节方向指令没有松开通知，立即结束内部按压状态以保留连续同向短按。
-                if (((s_model == BlePageTurnerModel::kFree2 || s_model == BlePageTurnerModel::kFree2R) &&
-                     s_reports[index].id == kFree2ButtonsClickReportId) ||
-                    (s_model == BlePageTurnerModel::kSmart1E && s_reports[index].id == kSmart1EButtonsClickReportId)) {
+                if ((UsesFree2Buttons() && id == kFree2ButtonsClickReportId) ||
+                    (s_model == BlePageTurnerModel::kSmart1E && id == kSmart1EButtonsClickReportId)) {
                     InputLocked(0);
                 }
             }
@@ -1201,8 +1177,9 @@ static void Reset(int reason) {
     s_report_count = 0;
     s_switching = false;
     ESP_LOGW(TAG, "BLE host reset: %d", reason);
-    SetState(BlePageTurnerState::kError);
     std::lock_guard<std::mutex> lock(s_mutex);
+    s_status.scanning = false;
+    SetStateLocked(BlePageTurnerState::kError);
     if (s_status.enabled && !s_suspended) {
         BeginAutoLocked();
     }
@@ -1246,9 +1223,8 @@ static void InitTask(void*) {
     vTaskDelete(nullptr);
 }
 
-static bool Start(BlePageTurnerCommandHandler handler) {
+static bool Start() {
     BlePageTurnerGetSnapshot();
-    s_handler = handler;
     {
         std::lock_guard<std::mutex> lock(s_mutex);
         if (s_release_pending || s_stopping || s_host_stopped ||
@@ -1277,10 +1253,14 @@ static bool Submit(BlePageTurnerRequest request, int index, bool replace, const 
     {
         std::lock_guard<std::mutex> lock(s_mutex);
         if (s_release_pending || s_stopping || s_host_stopped ||
+            (s_request == BlePageTurnerRequest::kForget && !s_suspended) ||
             (!replace && s_request != BlePageTurnerRequest::kNone)) {
             return false;
         }
         const bool scanning = request == BlePageTurnerRequest::kScan || request == BlePageTurnerRequest::kRefreshScan;
+        if (scanning && (!s_managing || !s_synced.load() || s_status.searching || s_status.scanning)) {
+            return false;
+        }
         if ((s_status.state == BlePageTurnerState::kConnecting || s_suspended) &&
             (scanning || request == BlePageTurnerRequest::kForget)) {
             return false;
@@ -1346,9 +1326,6 @@ static bool Submit(BlePageTurnerRequest request, int index, bool replace, const 
         }
         if (scanning) {
             s_manual_discovery = true;
-            s_boot_pending = false;
-            s_status.searching = false;
-            s_auto_deadline = 0;
             if (s_status.state == BlePageTurnerState::kError) {
                 s_status.state = BlePageTurnerState::kIdle;
                 ++s_status.revision;
@@ -1412,34 +1389,39 @@ void BlePageTurnerPoll() {
     BlePageTurnerRequest request = BlePageTurnerRequest::kNone;
     bool start_needed = false;
     bool persist_needed = false;
-    bool scan_needed = false;
-    bool release_needed = false;
-    bool connecting_timeout = false;
     {
         std::lock_guard<std::mutex> lock(s_mutex);
         if (s_release_pending || s_suspended || s_stopping || s_host_stopped) {
             return;
         }
         const auto now = esp_timer_get_time();
-        connecting_timeout = s_status.state == BlePageTurnerState::kConnecting && s_connecting_since != 0 &&
-                             now - s_connecting_since > 15000000;
         if (s_boot_pending && now >= s_boot_not_before) {
             s_boot_pending = false;
             if (s_status.enabled && s_status.state != BlePageTurnerState::kConnected) {
                 BeginAutoLocked();
             }
         }
-        if (s_status.enabled && s_status.searching && now >= s_auto_deadline) {
+        // 等 BLE 任务取走忘记请求，避免超时暂停将其覆盖。
+        if (s_status.searching && now >= s_auto_deadline && s_request != BlePageTurnerRequest::kForget) {
             EnableLocked(false);
             s_status.timed_out = true;
             CancelInput();
             s_manual_discovery = false;
-            s_scan_pending = false;
-            s_release_pending = true;
-            release_needed = true;
+            if (s_managing && s_synced.load()) {
+                request = BlePageTurnerRequest::kSuspend;
+            } else if (!s_managing) {
+                s_release_pending = true;
+            }
             ESP_LOGI(TAG, "Automatic connection timed out after 30s; disabled");
         }
-        start_needed = !s_started.load() && s_status.enabled && !s_boot_pending;
+        if (!s_managing && !s_status.enabled && s_started.load() && s_request == BlePageTurnerRequest::kNone) {
+            s_release_pending = true;
+        }
+        if (s_release_pending) {
+            return;
+        }
+        start_needed = !s_started.load() && now >= s_init_retry &&
+                       (s_managing || (s_status.enabled && !s_boot_pending));
         persist_needed = s_enabled_dirty && !s_synced.load() && now >= s_persist_retry;
         if (request == BlePageTurnerRequest::kNone && s_synced.load() && s_request == BlePageTurnerRequest::kNone) {
             if (s_status.enabled && s_status.searching && !s_status.scanning &&
@@ -1452,36 +1434,14 @@ void BlePageTurnerPoll() {
             }
         }
     }
-    if (connecting_timeout) {
-        Fail(BLE_HS_ETIMEOUT);
-        return;
-    }
-    if (release_needed) {
-        QueueRelease();
-        return;
-    }
-    {
-        std::lock_guard<std::mutex> lock(s_mutex);
-        scan_needed = s_scan_pending;
-        s_scan_pending = false;
-        if (!s_status.enabled && !s_manual_discovery && !scan_needed && s_started.load() &&
-            s_request == BlePageTurnerRequest::kNone) {
-            s_release_pending = true;
-        }
-    }
-    QueueRelease();
-    if (scan_needed) {
-        BlePageTurnerScan(s_handler.load());
-        return;
-    }
     if (persist_needed) {
         QueuePreferenceWrite();
     }
     if (start_needed) {
-        Start(s_handler.load());
+        Start();
     }
     if (request != BlePageTurnerRequest::kNone) {
-        Submit(request, -1, false);
+        Submit(request, -1, request == BlePageTurnerRequest::kSuspend);
     }
 }
 
@@ -1500,10 +1460,9 @@ bool BlePageTurnerSetEnabled(bool enabled) {
                 BeginAutoLocked();
             }
         } else {
-            s_scan_pending = false;
             s_manual_discovery = false;
         }
-        if (!enabled || s_stopping || s_host_stopped) {
+        if ((!enabled && !s_managing) || s_stopping || s_host_stopped) {
             s_release_pending = true;
         }
         releasing = s_release_pending;
@@ -1512,7 +1471,10 @@ bool BlePageTurnerSetEnabled(bool enabled) {
         QueueRelease();
         return true;
     }
-    if (!Start(s_handler.load())) {
+    if (!enabled) {
+        return !s_synced.load() || Submit(BlePageTurnerRequest::kSuspend);
+    }
+    if (!Start()) {
         return false;
     }
     return Submit(BlePageTurnerRequest::kEnable);
@@ -1524,9 +1486,6 @@ void BlePageTurnerSetStandby(bool standby) {
     {
         std::lock_guard<std::mutex> lock(s_mutex);
         s_suspended = standby;
-        if (standby) {
-            s_scan_pending = false;
-        }
         s_boot_pending = false;
         enabled = s_status.enabled;
         CancelInput();
@@ -1541,7 +1500,7 @@ void BlePageTurnerSetStandby(bool standby) {
             Submit(BlePageTurnerRequest::kSuspend);
         }
     } else if (enabled) {
-        Start(s_handler.load());
+        Start();
         Submit(BlePageTurnerRequest::kEnable);
     }
 }
@@ -1588,31 +1547,17 @@ BlePageTurnerSnapshot BlePageTurnerGetSnapshot() {
     return snapshot;
 }
 
-bool BlePageTurnerScan(BlePageTurnerCommandHandler handler, bool keep_results) {
-    {
-        std::lock_guard<std::mutex> lock(s_mutex);
-        if (s_release_pending || s_stopping || s_host_stopped) {
-            if (s_suspended) {
-                return false;
-            }
-            s_handler = handler;
-            s_scan_pending = true;
-            return true;
-        }
-    }
-    if (!Submit(keep_results ? BlePageTurnerRequest::kRefreshScan : BlePageTurnerRequest::kScan, -1, false)) {
-        return false;
-    }
-    if (Start(handler)) {
-        return true;
-    }
-    BlePageTurnerStopScan();
-    return false;
+void BlePageTurnerSetManaging(bool managing) {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    s_managing = managing;
+}
+
+bool BlePageTurnerScan(bool keep_results) {
+    return Submit(keep_results ? BlePageTurnerRequest::kRefreshScan : BlePageTurnerRequest::kScan, -1, false);
 }
 
 void BlePageTurnerStopScan() {
     std::lock_guard<std::mutex> lock(s_mutex);
-    s_scan_pending = false;
     if (!s_manual_discovery) {
         return;
     }
@@ -1627,25 +1572,15 @@ void BlePageTurnerStopScan() {
 }
 
 bool BlePageTurnerConnect(const char* address) {
-    // 设备管理页扫描结束后会释放协议栈，这里必须先启动再排队请求
-    if (!Start(s_handler.load())) {
-        return false;
-    }
-    return Submit(BlePageTurnerRequest::kConnect, -1, true, address);
+    return s_synced.load() && Submit(BlePageTurnerRequest::kConnect, -1, true, address);
 }
 
 bool BlePageTurnerConnectSaved(const char* address) {
-    if (!Start(s_handler.load())) {
-        return false;
-    }
-    return Submit(BlePageTurnerRequest::kConnectSaved, -1, true, address);
+    return s_synced.load() && Submit(BlePageTurnerRequest::kConnectSaved, -1, true, address);
 }
 
 bool BlePageTurnerForget(const char* address) {
-    if (!Start(s_handler.load())) {
-        return false;
-    }
-    return Submit(BlePageTurnerRequest::kForget, -1, true, address);
+    return s_synced.load() && Submit(BlePageTurnerRequest::kForget, -1, true, address);
 }
 
 bool BlePageTurnerSetLearning(bool enabled) {
